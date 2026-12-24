@@ -89,15 +89,11 @@ func csiName(params string, final byte) string {
 	case 'B':
 		return "down"
 	case 'C':
-		if params == "1;5" {
-			return "C-right"
-		}
-		return "right"
+		return modName(params) + "right"
 	case 'D':
-		if params == "1;5" {
-			return "C-left"
-		}
-		return "left"
+		return modName(params) + "left"
+	case 'Z':
+		return "shift-tab"
 	case 'H':
 		return "home"
 	case 'F':
@@ -115,4 +111,15 @@ func csiName(params string, final byte) string {
 		}
 	}
 	return "unknown"
+}
+
+// modName maps xterm modifier parameters ("1;3" = Alt, "1;5" = Ctrl).
+func modName(params string) string {
+	switch params {
+	case "1;3":
+		return "M-"
+	case "1;5":
+		return "C-"
+	}
+	return ""
 }

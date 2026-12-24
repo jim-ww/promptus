@@ -3,94 +3,156 @@ package editor
 
 import (
 	"bytes"
-	"strconv"
 	"strings"
 	"unicode"
 
+	"promptus/internal/complete"
+	"promptus/internal/history"
 	"promptus/internal/tty"
 )
 
-// Completer returns candidates for the word at point.
-type Completer func(line string, point int) (cands []string, err error)
+// Shell is the editor's view of bash state.
+type Shell struct {
+	Cwd       string
+	IsCommand func(name string) bool
+	Commands  func() []string
+	Vars      func() []string
+	AutoCD    bool
+}
 
 type Editor struct {
-	tty      *tty.TTY
-	complete Completer
-	commands func(name string) bool
+	tty  *tty.TTY
+	hist *history.History
+	sh   Shell
+	hl   *highlighter
 
 	prompt      string // last line of the prompt, without \001/\002 markers
 	promptWidth int
 	buf         []rune
 	pos         int
-	cols        int
-	below       []string // lines shown under the input (completion list)
-	out         bytes.Buffer
+	ghost       string
+	menu        *menu
+	cols, rows  int
+	cursorRow   int // cursor row relative to the prompt row
+
+	// history search (Up/Down)
+	histQuery   []rune
+	histMatches []string
+	histIdx     int
 }
 
-func New(t *tty.TTY, complete Completer, commands func(string) bool) *Editor {
-	return &Editor{tty: t, complete: complete, commands: commands}
+func New(t *tty.TTY, h *history.History) *Editor {
+	return &Editor{tty: t, hist: h}
 }
+
+type result int
+
+const (
+	resNone result = iota
+	resAccept
+	resCancel
+)
 
 // Edit takes over the terminal. bash has cleared the prompt's last line and
 // left the cursor at its column 0; prompt is the expanded prompt, line and
-// point readline's buffer. It returns the final line, whether it was accepted
-// (false: cancelled), and an escape sequence that repaints the accepted line
-// highlighted once readline has redrawn it plain (printed through PS0).
-func (e *Editor) Edit(prompt, line string, point int) (string, bool, string, error) {
+// point readline's buffer, key an optional first key ("up", "down", "tab")
+// that started the editor. It returns the final line, whether it was
+// accepted (false: cancelled), and an escape sequence that repaints the
+// accepted line highlighted once readline has redrawn it plain (for PS0).
+func (e *Editor) Edit(sh Shell, prompt, line string, point int, key string) (string, bool, string, error) {
 	if i := strings.LastIndexByte(prompt, '\n'); i >= 0 {
 		prompt = prompt[i+1:]
 	}
+	e.sh = sh
+	e.hl = &highlighter{isCommand: sh.IsCommand, cwd: sh.Cwd, paths: map[string]bool{}}
 	e.prompt, e.promptWidth = visible(prompt)
 	e.buf = []rune(line)
 	e.pos = min(max(point, 0), len(e.buf))
-	e.below = nil
-	e.cols, _ = e.tty.Size()
+	e.menu = nil
+	e.histIdx = -1
+	e.cursorRow = 0
+	e.cols, e.rows = e.tty.Size()
 
 	if err := e.tty.Raw(); err != nil {
 		return line, true, "", err
 	}
 	defer e.tty.Restore()
+
+	if key != "" {
+		if r := e.handle(Key{Name: key}); r != resNone {
+			return e.done(r)
+		}
+	}
+	e.suggest()
 	e.render()
 
 	for {
 		k, err := readKey(e.tty)
 		if err != nil {
 			e.finish()
-			return line, true, "", err
+			return string(e.buf), true, "", err
 		}
-		e.below = nil
-		switch k.Name {
-		case "enter":
-			e.finish()
-			return string(e.buf), true, e.overlay(), nil
-		case "C-c":
-			e.finish()
-			return "", false, "", nil
-		case "paste-start":
-			e.paste()
-		case "tab":
-			e.doComplete()
-		default:
-			e.handle(k)
+		if r := e.handle(k); r != resNone {
+			return e.done(r)
 		}
+		e.suggest()
 		e.render()
 	}
 }
 
-func (e *Editor) handle(k Key) {
+func (e *Editor) done(r result) (string, bool, string, error) {
+	if r == resCancel {
+		e.cancelled()
+		return "", false, "", nil
+	}
+	ps0 := e.overlay()
+	e.finish()
+	return string(e.buf), true, ps0, nil
+}
+
+func (e *Editor) handle(k Key) result {
+	if k.Name != "up" && k.Name != "down" {
+		e.histIdx = -1
+	}
+	if e.menu != nil {
+		if e.menuKey(k) {
+			return resNone
+		}
+		e.menu = nil
+	}
 	if k.Rune != 0 {
 		e.insert(k.Rune)
-		return
+		return resNone
 	}
 	switch k.Name {
+	case "enter":
+		return resAccept
+	case "C-c":
+		return resCancel
+	case "tab":
+		e.complete()
+	case "up", "C-p":
+		e.historyMove(1)
+	case "down", "C-n":
+		e.historyMove(-1)
+	case "right", "C-f":
+		if !e.acceptGhost(false) {
+			e.pos = min(e.pos+1, len(e.buf))
+		}
+	case "end", "C-e":
+		if !e.acceptGhost(false) {
+			e.pos = len(e.buf)
+		}
+	case "M-f", "C-right", "M-right":
+		if !e.acceptGhost(true) {
+			e.pos = wordRight(e.buf, e.pos)
+		}
 	case "left", "C-b":
 		e.pos = max(e.pos-1, 0)
-	case "right", "C-f":
-		e.pos = min(e.pos+1, len(e.buf))
 	case "home", "C-a":
 		e.pos = 0
-	case "end", "C-e":
-		e.pos = len(e.buf)
+	case "M-b", "C-left", "M-left":
+		e.pos = wordLeft(e.buf, e.pos)
 	case "backspace", "C-h":
 		if e.pos > 0 {
 			e.buf = append(e.buf[:e.pos-1], e.buf[e.pos:]...)
@@ -115,16 +177,126 @@ func (e *Editor) handle(k Key) {
 		}
 		e.buf = append(e.buf[:i], e.buf[e.pos:]...)
 		e.pos = i
-	case "M-b", "C-left":
-		e.pos = wordLeft(e.buf, e.pos)
-	case "M-f", "C-right":
-		e.pos = wordRight(e.buf, e.pos)
+	case "M-d":
+		j := wordRight(e.buf, e.pos)
+		e.buf = append(e.buf[:e.pos], e.buf[j:]...)
+	case "C-l":
+		e.tty.Write([]byte("\x1b[H\x1b[2J"))
+		e.cursorRow = 0
+	case "paste-start":
+		e.paste()
 	}
+	return resNone
 }
 
 func (e *Editor) insert(r ...rune) {
 	e.buf = append(e.buf[:e.pos], append(r, e.buf[e.pos:]...)...)
 	e.pos += len(r)
+}
+
+func (e *Editor) replace(start, end int, s []rune) {
+	e.buf = append(e.buf[:start], append(append([]rune{}, s...), e.buf[end:]...)...)
+	e.pos = start + len(s)
+}
+
+// suggest updates the ghost text: shown only with the cursor at the end.
+func (e *Editor) suggest() {
+	e.ghost = ""
+	if e.menu != nil || e.pos != len(e.buf) || len(e.buf) == 0 {
+		return
+	}
+	if s, ok := e.hist.Suggest(string(e.buf), e.sh.Cwd); ok {
+		e.ghost = s[len(string(e.buf)):]
+	}
+}
+
+// acceptGhost inserts the suggestion, or its next word.
+func (e *Editor) acceptGhost(word bool) bool {
+	if e.ghost == "" || e.pos != len(e.buf) {
+		return false
+	}
+	g := []rune(e.ghost)
+	if word {
+		g = g[:wordRight(g, 0)]
+	}
+	e.insert(g...)
+	return true
+}
+
+// historyMove walks the history entries containing the text typed before
+// the first Up, newest first (dir 1: older, -1: newer).
+func (e *Editor) historyMove(dir int) {
+	if e.histIdx == -1 {
+		if dir < 0 {
+			return
+		}
+		e.histQuery = append([]rune{}, e.buf...)
+		e.histMatches = e.hist.Search(string(e.buf))
+	}
+	i := e.histIdx + dir
+	switch {
+	case i >= len(e.histMatches):
+		return
+	case i < 0:
+		e.histIdx = -1
+		e.buf = append([]rune{}, e.histQuery...)
+	default:
+		e.histIdx = i
+		e.buf = []rune(e.histMatches[i])
+	}
+	e.pos = len(e.buf)
+}
+
+func (e *Editor) complete() {
+	start, cands := complete.Complete(e.buf, e.pos, complete.Source{
+		Cwd:      e.sh.Cwd,
+		Commands: e.sh.Commands,
+		Vars:     e.sh.Vars,
+		AutoCD:   e.sh.AutoCD,
+	})
+	switch len(cands) {
+	case 0:
+		return
+	case 1:
+		e.replace(start, e.pos, []rune(cands[0].Insert))
+		return
+	}
+	if p := []rune(complete.CommonPrefix(cands)); len(p) > e.pos-start {
+		e.replace(start, e.pos, p)
+	}
+	e.menu = &menu{cands: cands, start: start, end: e.pos, orig: append([]rune{}, e.buf[start:e.pos]...), sel: -1}
+}
+
+// menuKey handles a key while the completion menu is open; false closes the
+// menu and lets the key act normally.
+func (e *Editor) menuKey(k Key) bool {
+	m := e.menu
+	switch k.Name {
+	case "tab", "down", "C-n":
+		m.move(1)
+	case "shift-tab", "up", "C-p":
+		m.move(-1)
+	case "right":
+		m.move(max(m.nrows, 1))
+	case "left":
+		m.move(-max(m.nrows, 1))
+	case "enter":
+		if m.sel < 0 {
+			return false
+		}
+		e.menu = nil
+		return true
+	case "esc", "C-g":
+		e.replace(m.start, m.end, m.orig)
+		e.menu = nil
+		return true
+	default:
+		return false
+	}
+	ins := []rune(m.cands[m.sel].Insert)
+	e.replace(m.start, m.end, ins)
+	m.end = m.start + len(ins)
+	return true
 }
 
 func (e *Editor) paste() {
@@ -143,74 +315,6 @@ func (e *Editor) paste() {
 	s := strings.ReplaceAll(string(b), "\r\n", "\n")
 	e.insert([]rune(strings.ReplaceAll(s, "\r", "\n"))...)
 }
-
-func (e *Editor) doComplete() {
-	cands, err := e.complete(string(e.buf), e.pos)
-	if err != nil || len(cands) == 0 {
-		return
-	}
-	start := e.pos
-	for start > 0 && !unicode.IsSpace(e.buf[start-1]) {
-		start--
-	}
-	word := string(e.buf[start:e.pos])
-	prefix := commonPrefix(cands)
-	if len(cands) == 1 {
-		prefix += " "
-	}
-	if len(prefix) > len(word) && strings.HasPrefix(prefix, word) {
-		e.insert([]rune(prefix[len(word):])...)
-	}
-	if len(cands) > 1 {
-		e.below = []string{strings.Join(cands, "  ")}
-	}
-}
-
-// finish clears everything from the prompt row down and leaves the cursor at
-// its column 0, where readline redraws the prompt and the final line.
-func (e *Editor) finish() {
-	e.tty.Write([]byte("\r\x1b[J"))
-}
-
-// overlay moves up over the plain line readline printed on accept, repaints
-// it highlighted, and returns to where the command's output starts.
-func (e *Editor) overlay() string {
-	if strings.ContainsRune(string(e.buf), '\n') {
-		return "" // multi-row rendering not handled yet
-	}
-	return "\x1b[1A\r" + e.prompt + highlight(e.buf, e.commands) + "\x1b[K\r\n"
-}
-
-// render draws the prompt's last line and the buffer on a single row.
-// Wrapping and multi-line buffers are not handled yet.
-func (e *Editor) render() {
-	e.out.Reset()
-	e.out.WriteString("\x1b[?25l\r")
-	e.out.WriteString(e.prompt)
-	e.out.WriteString(highlight(e.buf, e.commands))
-	e.out.WriteString("\x1b[J")
-	for _, l := range e.below {
-		e.out.WriteString("\r\n")
-		e.out.WriteString(l)
-		e.out.WriteString("\x1b[K")
-	}
-	if n := len(e.below); n > 0 {
-		e.out.WriteString("\x1b[" + strconv.Itoa(n) + "A")
-	}
-	e.out.WriteString("\r")
-	e.moveRight(e.promptWidth + width(e.buf[:e.pos]))
-	e.out.WriteString("\x1b[?25h")
-	e.tty.Write(e.out.Bytes())
-}
-
-func (e *Editor) moveRight(n int) {
-	if n > 0 {
-		e.out.WriteString("\x1b[" + strconv.Itoa(n) + "C")
-	}
-}
-
-// width is the display width; wide characters are not handled yet.
-func width(r []rune) int { return len(r) }
 
 func wordLeft(b []rune, i int) int {
 	for i > 0 && !isWord(b[i-1]) {
@@ -234,41 +338,21 @@ func wordRight(b []rune, i int) int {
 
 func isWord(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
 
-func commonPrefix(s []string) string {
-	p := s[0]
-	for _, x := range s[1:] {
-		for !strings.HasPrefix(x, p) {
-			p = p[:len(p)-1]
-		}
-	}
-	return p
-}
-
 // visible strips readline's \001/\002 markers from a prompt line and returns
-// it with its display width. Text between the markers and escape sequences
-// outside them take no space.
+// it with its display width. Text between the markers takes no space.
 func visible(p string) (string, int) {
 	var b strings.Builder
 	w, hidden := 0, false
-	for i := 0; i < len(p); i++ {
-		switch c := p[i]; {
-		case c == 1:
+	for _, r := range p {
+		switch {
+		case r == 1:
 			hidden = true
-		case c == 2:
+		case r == 2:
 			hidden = false
-		case c == 0x1b:
-			j := i + 1
-			if j < len(p) && p[j] == '[' {
-				for j++; j < len(p) && (p[j] < 0x40 || p[j] > 0x7e); j++ {
-				}
-			}
-			end := min(j+1, len(p))
-			b.WriteString(p[i:end])
-			i = end - 1
 		default:
-			b.WriteByte(c)
-			if !hidden && (c < 0x80 || c >= 0xc0) {
-				w++
+			b.WriteRune(r)
+			if !hidden && r != 0x1b {
+				w += runeWidth(r)
 			}
 		}
 	}

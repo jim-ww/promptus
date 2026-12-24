@@ -1,56 +1,223 @@
 package editor
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
-	"unicode"
 )
+
+type style uint8
 
 const (
-	sgrReset   = "\x1b[0m"
-	sgrCommand = "\x1b[32m"
-	sgrError   = "\x1b[31m"
-	sgrOp      = "\x1b[36m"
+	stPlain style = iota
+	stCommand
+	stError
+	stOperator
+	stString
+	stVariable
+	stComment
+	stPath   // argument naming an existing file
+	stGhost  // autosuggestion
+	stOption // -x, --long
 )
 
-// highlight colors command words. Placeholder until the tolerant parser:
-// a word is in command position at the start and after an operator.
-func highlight(buf []rune, isCommand func(string) bool) string {
-	var b strings.Builder
+var sgr = [...]string{
+	stPlain:    "\x1b[0m",
+	stCommand:  "\x1b[0;32m",
+	stError:    "\x1b[0;31m",
+	stOperator: "\x1b[0;36m",
+	stString:   "\x1b[0;33m",
+	stVariable: "\x1b[0;35m",
+	stComment:  "\x1b[0;90m",
+	stPath:     "\x1b[0;4m",
+	stGhost:    "\x1b[0;90m",
+	stOption:   "\x1b[0;34m",
+}
+
+const operators = "|&;()<>"
+
+var keywords = map[string]bool{
+	"if": true, "then": true, "else": true, "elif": true, "fi": true, "case": true, "esac": true,
+	"for": true, "select": true, "while": true, "until": true, "do": true, "done": true,
+	"in": true, "function": true, "time": true, "{": true, "}": true, "!": true, "[[": true, "]]": true,
+	"coproc": true,
+}
+
+// highlighter assigns a style to every rune of the buffer. It is a simple
+// tokenizer, not a parser: quotes, comments, operators, command position.
+type highlighter struct {
+	isCommand func(string) bool
+	cwd       string
+	paths     map[string]bool // cache of path existence for this edit
+}
+
+func (h *highlighter) styles(buf []rune) []style {
+	st := make([]style, len(buf))
 	cmdPos := true
 	for i := 0; i < len(buf); {
 		r := buf[i]
 		switch {
-		case unicode.IsSpace(r):
-			b.WriteRune(r)
-			if r == '\n' {
-				cmdPos = true
-			}
+		case r == ' ' || r == '\t':
 			i++
-		case strings.ContainsRune("|&;()", r):
+		case r == '\n':
+			cmdPos = true
+			i++
+		case r == '#' && (i == 0 || buf[i-1] == ' ' || buf[i-1] == '\t' || buf[i-1] == '\n'):
+			for i < len(buf) && buf[i] != '\n' {
+				st[i] = stComment
+				i++
+			}
+		case strings.ContainsRune(operators, r):
 			j := i
-			for j < len(buf) && strings.ContainsRune("|&;()", buf[j]) {
+			for j < len(buf) && strings.ContainsRune(operators, buf[j]) {
 				j++
 			}
-			b.WriteString(sgrOp + string(buf[i:j]) + sgrReset)
-			cmdPos = true
+			op := string(buf[i:j])
+			fill(st, i, j, stOperator)
+			// after a redirection comes a file name, not a command
+			cmdPos = !strings.ContainsAny(op, "<>")
 			i = j
 		default:
-			j := i
-			for j < len(buf) && !unicode.IsSpace(buf[j]) && !strings.ContainsRune("|&;()", buf[j]) {
-				j++
-			}
+			j := h.word(buf, i, st)
 			w := string(buf[i:j])
-			if cmdPos && !strings.Contains(w, "=") {
-				if isCommand(w) {
-					b.WriteString(sgrCommand + w + sgrReset)
-				} else {
-					b.WriteString(sgrError + w + sgrReset)
+			switch {
+			case cmdPos && isAssignment(w):
+				// stays in command position
+			case cmdPos:
+				s := stCommand
+				if !keywords[w] && !h.isCommand(unescape(w)) {
+					s = stError
 				}
-				cmdPos = false
-			} else {
-				b.WriteString(w)
+				for k := i; k < j; k++ {
+					if st[k] == stPlain {
+						st[k] = s
+					}
+				}
+				cmdPos = keywords[w] && w != "in"
+			case strings.HasPrefix(w, "-"):
+				fill(st, i, j, stOption)
+			case h.pathExists(w):
+				for k := i; k < j; k++ {
+					if st[k] == stPlain {
+						st[k] = stPath
+					}
+				}
 			}
 			i = j
+		}
+	}
+	return st
+}
+
+// word scans one word starting at i, styling quoted parts and variables, and
+// returns its end.
+func (h *highlighter) word(buf []rune, i int, st []style) int {
+	for i < len(buf) {
+		r := buf[i]
+		switch {
+		case r == ' ' || r == '\t' || r == '\n' || strings.ContainsRune(operators, r):
+			return i
+		case r == '\\':
+			i = min(i+2, len(buf))
+		case r == '\'':
+			j := i + 1
+			for j < len(buf) && buf[j] != '\'' {
+				j++
+			}
+			j = min(j+1, len(buf))
+			fill(st, i, j, stString)
+			i = j
+		case r == '"':
+			j := i + 1
+			for j < len(buf) && buf[j] != '"' {
+				if buf[j] == '\\' {
+					j++
+				}
+				j++
+			}
+			j = min(j+1, len(buf))
+			fill(st, i, j, stString)
+			i = j
+		case r == '$':
+			j := i + 1
+			if j < len(buf) && buf[j] == '{' {
+				for j < len(buf) && buf[j] != '}' {
+					j++
+				}
+				j = min(j+1, len(buf))
+			} else if j < len(buf) && strings.ContainsRune("?$!#@*-0123456789", buf[j]) {
+				j++
+			} else {
+				for j < len(buf) && isNameRune(buf[j]) {
+					j++
+				}
+			}
+			fill(st, i, j, stVariable)
+			i = j
+		default:
+			i++
+		}
+	}
+	return i
+}
+
+func (h *highlighter) pathExists(w string) bool {
+	if strings.ContainsAny(w, "$`*?[") {
+		return false
+	}
+	if v, ok := h.paths[w]; ok {
+		return v
+	}
+	p := unescape(w)
+	if strings.HasPrefix(p, "~/") {
+		home, _ := os.UserHomeDir()
+		p = filepath.Join(home, p[2:])
+	} else if !filepath.IsAbs(p) {
+		p = filepath.Join(h.cwd, p)
+	}
+	_, err := os.Lstat(p)
+	h.paths[w] = err == nil
+	return err == nil
+}
+
+func fill(st []style, i, j int, s style) {
+	for k := i; k < j; k++ {
+		st[k] = s
+	}
+}
+
+func isAssignment(w string) bool {
+	i := strings.IndexByte(w, '=')
+	if i <= 0 {
+		return false
+	}
+	for _, r := range strings.TrimSuffix(w[:i], "+") {
+		if !isNameRune(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func isNameRune(r rune) bool {
+	return r == '_' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9'
+}
+
+func unescape(w string) string {
+	if !strings.ContainsAny(w, `\'"`) {
+		return w
+	}
+	var b strings.Builder
+	for i := 0; i < len(w); i++ {
+		switch w[i] {
+		case '\\':
+			if i+1 < len(w) {
+				i++
+				b.WriteByte(w[i])
+			}
+		case '\'', '"':
+		default:
+			b.WriteByte(w[i])
 		}
 	}
 	return b.String()
