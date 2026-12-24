@@ -5,11 +5,14 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"promptus/internal/editor"
 	"promptus/internal/glue"
+	"promptus/internal/history"
 	"promptus/internal/proto"
 	"promptus/internal/tty"
 )
@@ -44,10 +47,24 @@ func main() {
 	}
 }
 
+// session is the editor process' state for one bash.
+type session struct {
+	conn *proto.Conn
+	hist *history.History
+	ed   *editor.Editor
+
+	histfile string
+	loaded   bool // histories read
+	cwd      string
+	prompt   string
+	cmds     commandSet
+	vars     []string
+	pending  *history.Entry // accepted line, waiting for its exit status
+}
+
 func runEditor() error {
 	if p := os.Getenv("PROMPTUS_LOG"); p != "" {
-		f, err := os.OpenFile(p, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-		if err == nil {
+		if f, err := os.OpenFile(p, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
 			log.SetOutput(f)
 		}
 	}
@@ -55,103 +72,212 @@ func runEditor() error {
 	if err != nil {
 		return err
 	}
-	conn := proto.New(os.Stdin, os.Stdout)
-	cmds := newCommandSet()
-
-	complete := func(line string, point int) ([]string, error) {
-		conn.Send("complete", line, strconv.Itoa(point))
-		if err := conn.Flush(); err != nil {
-			return nil, err
-		}
-		m, err := conn.Read()
-		if err != nil {
-			return nil, err
-		}
-		if m.Body == "" {
-			return nil, nil
-		}
-		return strings.Split(m.Body, "\n"), nil
+	s := &session{
+		conn: proto.New(os.Stdin, os.Stdout),
+		hist: history.New(filepath.Join(stateDir(), "history")),
 	}
-	// shell command names are requested on the first edit, not at startup
-	loadCommands := func() {
-		if cmds.shell != nil {
-			return
-		}
-		conn.Send("commands", "")
-		if conn.Flush() != nil {
-			return
-		}
-		if m, err := conn.Read(); err == nil && m.Kind == "commands" {
-			cmds.setShell(strings.Split(m.Body, "\n"))
-		}
-	}
-	ed := editor.New(t, complete, cmds.has)
-	var prompt string
+	s.ed = editor.New(t, s.hist)
+	defer s.flushPending(-1)
 
 	for {
-		m, err := conn.Read()
+		m, err := s.conn.Read()
 		if err != nil {
 			return nil // bash closed the pipe
 		}
 		switch m.Kind {
+		case "histfile":
+			s.histfile = m.Body
 		case "cwd":
-			if err := os.Chdir(m.Body); err != nil {
-				log.Print(err)
-			}
+			s.cwd = m.Body
+		case "path":
+			s.cmds.setPath(m.Body)
 		case "prompt":
-			prompt = m.Body
+			s.prompt = m.Body
 		case "edit":
-			point, _ := strconv.Atoi(first(m.Args))
-			loadCommands()
-			line, ok, ps0, err := ed.Edit(prompt, m.Body, point)
-			if err != nil {
-				log.Print(err)
-			}
-			if ok {
-				conn.Send("ps0", ps0)
-				conn.Send("accept", line)
-			} else {
-				conn.Send("cancel", "")
-			}
-			if err := conn.Flush(); err != nil {
+			if err := s.edit(m); err != nil {
 				return err
 			}
 		}
 	}
 }
 
-type commandSet struct {
-	shell map[string]bool
-	path  map[string]bool
+func (s *session) edit(m proto.Msg) error {
+	arg := func(i int) string {
+		if i < len(m.Args) {
+			return m.Args[i]
+		}
+		return ""
+	}
+	point, _ := strconv.Atoi(arg(0))
+	status, _ := strconv.Atoi(arg(1))
+	key := arg(2)
+	if key == "-" {
+		key = ""
+	}
+
+	s.flushPending(status)
+	if !s.loaded {
+		s.hist.LoadBash(s.histfile)
+		s.loaded = true
+	}
+	s.hist.Refresh()
+	if err := s.request("commands", func(m proto.Msg) {
+		s.cmds.setShell(splitLines(m.Body), m.Args)
+	}); err != nil {
+		return err
+	}
+	s.vars = nil
+
+	sh := editor.Shell{
+		Cwd:       s.cwd,
+		IsCommand: s.isCommand,
+		Commands:  s.cmds.all,
+		Vars:      s.loadVars,
+		AutoCD:    s.cmds.autocd,
+	}
+	line, ok, ps0, err := s.ed.Edit(sh, s.prompt, m.Body, point, key)
+	if err != nil {
+		log.Print(err)
+	}
+	if ok {
+		if strings.TrimSpace(line) != "" {
+			e := history.Entry{Cmd: line, Cwd: s.cwd, Time: time.Now().Unix(), Status: -1}
+			s.pending = &e
+			s.hist.Add(e)
+		}
+		s.conn.Send("ps0", ps0)
+		s.conn.Send("accept", line)
+	} else {
+		s.conn.Send("cancel", "")
+	}
+	return s.conn.Flush()
 }
 
-func newCommandSet() *commandSet {
-	c := &commandSet{path: map[string]bool{}}
-	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
+// request asks the glue for state while it waits in the widget.
+func (s *session) request(kind string, f func(proto.Msg)) error {
+	s.conn.Send(kind, "")
+	if err := s.conn.Flush(); err != nil {
+		return err
+	}
+	m, err := s.conn.Read()
+	if err != nil {
+		return err
+	}
+	if m.Kind == kind {
+		f(m)
+	}
+	return nil
+}
+
+func (s *session) loadVars() []string {
+	if s.vars == nil {
+		s.request("vars", func(m proto.Msg) { s.vars = splitLines(m.Body) })
+	}
+	return s.vars
+}
+
+// flushPending writes the previous accepted line to the store, now that its
+// exit status is known.
+func (s *session) flushPending(status int) {
+	if s.pending == nil {
+		return
+	}
+	s.pending.Status = status
+	if err := s.hist.Append(*s.pending); err != nil {
+		log.Print(err)
+	}
+	s.pending = nil
+}
+
+func (s *session) isCommand(name string) bool {
+	if s.cmds.has(name) {
+		return true
+	}
+	if !strings.Contains(name, "/") && !s.cmds.autocd {
+		return false
+	}
+	p := name
+	if strings.HasPrefix(p, "~/") {
+		home, _ := os.UserHomeDir()
+		p = filepath.Join(home, p[2:])
+	} else if !filepath.IsAbs(p) {
+		p = filepath.Join(s.cwd, p)
+	}
+	st, err := os.Stat(p)
+	if err != nil {
+		return false
+	}
+	if st.IsDir() {
+		return s.cmds.autocd
+	}
+	return strings.Contains(name, "/") && st.Mode()&0o111 != 0
+}
+
+// commandSet holds command names: shell builtins, keywords, aliases and
+// functions from bash, and executables in PATH.
+type commandSet struct {
+	shell   map[string]bool
+	path    string
+	inPath  map[string]bool
+	autocd  bool
+	sorted  []string
+	changed bool
+}
+
+func (c *commandSet) setShell(names []string, args []string) {
+	c.shell = make(map[string]bool, len(names))
+	for _, n := range names {
+		c.shell[n] = true
+	}
+	c.autocd = len(args) > 0 && args[0] == "1"
+	c.changed = true
+}
+
+// setPath rescans PATH when it changed.
+func (c *commandSet) setPath(path string) {
+	if path == c.path && c.inPath != nil {
+		return
+	}
+	c.path = path
+	c.inPath = map[string]bool{}
+	for _, dir := range filepath.SplitList(path) {
 		ents, err := os.ReadDir(dir)
 		if err != nil {
 			continue
 		}
 		for _, e := range ents {
-			c.path[e.Name()] = true
+			if !e.IsDir() {
+				c.inPath[e.Name()] = true
+			}
 		}
 	}
-	return c
+	c.changed = true
 }
 
-func (c *commandSet) setShell(names []string) {
-	c.shell = make(map[string]bool, len(names))
-	for _, n := range names {
-		c.shell[n] = true
+func (c *commandSet) has(name string) bool { return c.shell[name] || c.inPath[name] }
+
+func (c *commandSet) all() []string {
+	if c.changed || c.sorted == nil {
+		c.sorted = c.sorted[:0]
+		for n := range c.shell {
+			c.sorted = append(c.sorted, n)
+		}
+		for n := range c.inPath {
+			if !c.shell[n] {
+				c.sorted = append(c.sorted, n)
+			}
+		}
+		sort.Strings(c.sorted)
+		c.changed = false
 	}
+	return c.sorted
 }
 
-func (c *commandSet) has(name string) bool {
-	if strings.Contains(name, "/") {
-		st, err := os.Stat(name)
-		return err == nil && !st.IsDir() && st.Mode()&0o111 != 0
+func splitLines(s string) []string {
+	if s == "" {
+		return nil
 	}
-	return c.shell[name] || c.path[name]
+	return strings.Split(s, "\n")
 }
 
 // persistExe copies a binary built by `go run` (deleted when it exits) to the
@@ -182,11 +308,12 @@ func runtimeDir() string {
 	return filepath.Join(os.TempDir(), fmt.Sprintf("promptus-%d", os.Getuid()))
 }
 
-func first(s []string) string {
-	if len(s) == 0 {
-		return ""
+func stateDir() string {
+	if d := os.Getenv("XDG_STATE_HOME"); d != "" {
+		return filepath.Join(d, "promptus")
 	}
-	return s[0]
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".local", "state", "promptus")
 }
 
 func usage() {

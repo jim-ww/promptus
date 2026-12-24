@@ -17,6 +17,9 @@ const (
 	seqQuote  = `\C-x\C-_q` // quoted-insert
 	seqEdit   = `\C-x\C-_e` // bind -x __promptus_edit
 	seqAccept = `\C-x\C-_a` // accept-line
+	seqUp     = `\C-x\C-_U` // bind -x __promptus_edit up
+	seqDown   = `\C-x\C-_D` // bind -x __promptus_edit down
+	seqTab    = `\C-x\C-_T` // bind -x __promptus_edit tab
 )
 
 // Bash returns the glue script for the editor binary at exe. The key
@@ -59,6 +62,19 @@ func inputrc() string {
 	for c := byte(0x20); c < 0x7f; c++ {
 		k := rlEscape(c)
 		b.WriteString(`"` + k + `": "` + seqQuote + k + seqEdit + seqAccept + `"` + "\n")
+	}
+	// keys that start the editor and are then handled by it
+	for _, k := range []struct {
+		keys []string
+		seq  string
+	}{
+		{[]string{`\e[A`, `\eOA`}, seqUp},
+		{[]string{`\e[B`, `\eOB`}, seqDown},
+		{[]string{`\t`}, seqTab},
+	} {
+		for _, key := range k.keys {
+			b.WriteString(`"` + key + `": "` + k.seq + seqAccept + `"` + "\n")
+		}
 	}
 	return b.String()
 }

@@ -5,12 +5,13 @@ __promptus_send() { # kind args body
 	printf '%s %d %s\n%s' "$1" "${#3}" "$2" "$3" >&"$__promptus_out"
 }
 
-# one write: cwd, prompt, then the readline buffer and point
-__promptus_send_edit() {
+# one write: cwd, PATH, prompt, then the readline buffer, point, exit status
+# of the last command and the key that started the editor
+__promptus_send_edit() { # status key
 	local point=$READLINE_POINT LC_ALL=C
-	printf 'cwd %d\n%sprompt %d\n%sedit %d %d\n%s' \
-		"${#PWD}" "$PWD" "${#__promptus_prompt}" "$__promptus_prompt" \
-		"${#READLINE_LINE}" "$point" "$READLINE_LINE" >&"$__promptus_out"
+	printf 'cwd %d\n%spath %d\n%sprompt %d\n%sedit %d %d %d %s\n%s' \
+		"${#PWD}" "$PWD" "${#PATH}" "$PATH" "${#__promptus_prompt}" "$__promptus_prompt" \
+		"${#READLINE_LINE}" "$point" "$1" "${2:--}" "$READLINE_LINE" >&"$__promptus_out"
 }
 
 # sets kind, len, arg, body in the caller's scope
@@ -23,11 +24,15 @@ __promptus_recv() {
 	fi
 }
 
-# Last PROMPT_COMMAND entry. Rebinds keys after a fallback, outside of
-# readline.
+# Last PROMPT_COMMAND entry. Runs outside of readline.
 __promptus_precmd() {
 	local st=$?
 	((__promptus_disabled == 1)) && __promptus_unbind
+	if ((__promptus_cancelled)); then
+		# Ctrl-C accepted an empty line under the cancelled one; remove it
+		printf '\e[1A\r\e[K' >&2
+		__promptus_cancelled=0
+	fi
 	__promptus_ps0=
 	return "$st"
 }
@@ -40,16 +45,32 @@ __promptus_expand_prompt() {
 	__promptus_prompt=${p@P}
 }
 
-__promptus_edit() {
+# compgen into one newline-separated string; compgen -V (bash 5.3) avoids
+# a subshell
+__promptus_compgen() { # var compgen-args...
+	local -n __out=$1
+	shift
+	if ((__promptus_compgen_v)); then
+		local -a __a
+		compgen -V __a "$@" 2>/dev/null
+		local IFS=$'\n'
+		__out="${__a[*]}"
+	else
+		__out=$(compgen "$@" 2>/dev/null)
+	fi
+}
+
+__promptus_edit() { # key lastarg
+	local st=$?
 	((__promptus_disabled)) && return
-	local kind len arg body
+	local kind len arg body out
 	__promptus_expand_prompt
 	# writing to a dead editor would kill bash with SIGPIPE
 	if ! kill -0 "$__promptus_pid" 2>/dev/null; then
 		__promptus_disable
 		return
 	fi
-	__promptus_send_edit 2>/dev/null || { __promptus_disable; return; }
+	__promptus_send_edit "$st" "$1" 2>/dev/null || { __promptus_disable; return; }
 	while __promptus_recv; do
 		case $kind in
 		ps0) __promptus_ps0=$body ;;
@@ -61,25 +82,22 @@ __promptus_edit() {
 		cancel)
 			READLINE_LINE=
 			READLINE_POINT=0
+			__promptus_cancelled=1
 			return
 			;;
-		complete) __promptus_complete "$body" "$arg" ;;
-		commands) __promptus_send commands "" "$(compgen -b; compgen -k; compgen -a; compgen -A function)" ;;
+		commands)
+			__promptus_compgen out -b -k -a -A function
+			local autocd=0
+			shopt -q autocd && autocd=1
+			__promptus_send commands "$autocd" "$out"
+			;;
+		vars)
+			__promptus_compgen out -v
+			__promptus_send vars "" "$out"
+			;;
 		esac
 	done
 	__promptus_disable
-}
-
-# placeholder until programmable completion: commands in command position, files otherwise
-__promptus_complete() {
-	local pre=${1:0:$2} cur out
-	cur=${pre##*[[:space:]]}
-	if [[ $pre == "$cur" ]]; then
-		out=$(compgen -c -- "$cur" | sort -u)
-	else
-		out=$(compgen -f -- "$cur")
-	fi
-	__promptus_send cands "" "$out"
 }
 
 # Falls back to plain readline. Called from the widget, while readline is
@@ -99,6 +117,11 @@ __promptus_unbind() {
 	for k in "${__promptus_keys[@]}"; do
 		bind "\"$k\": self-insert"
 	done
+	bind '"\e[A": previous-history'
+	bind '"\eOA": previous-history'
+	bind '"\e[B": next-history'
+	bind '"\eOB": next-history'
+	bind '"\t": complete'
 	__promptus_disabled=2
 }
 
@@ -118,12 +141,20 @@ __promptus_init() {
 	# after which their numbers may be reused
 	exec {__promptus_in}<&"${__PROMPTUS[0]}" {__promptus_out}>&"${__PROMPTUS[1]}"
 
-	__promptus_disabled=0
+	__promptus_send histfile "" "${HISTFILE-}"
+
+	__promptus_disabled=0 __promptus_cancelled=0
+	__promptus_compgen_v=0
+	((BASH_VERSINFO[0] > 5 || BASH_VERSINFO[1] >= 3)) && __promptus_compgen_v=1
+	[[ ${PROMPTUS_AUTOCD-1} == 1 ]] && shopt -s autocd
 	PROMPT_COMMAND=(${PROMPT_COMMAND[@]+"${PROMPT_COMMAND[@]}"} __promptus_precmd)
 	PS0='${__promptus_ps0}'$PS0
 
 	__promptus_keys=(@KEYS@)
-	bind -x '"\C-x\C-_e": __promptus_edit "$_"'
+	bind -x '"\C-x\C-_e": __promptus_edit "" "$_"'
+	bind -x '"\C-x\C-_U": __promptus_edit up "$_"'
+	bind -x '"\C-x\C-_D": __promptus_edit down "$_"'
+	bind -x '"\C-x\C-_T": __promptus_edit tab "$_"'
 	bind -f @KEYS_FILE@
 }
 
