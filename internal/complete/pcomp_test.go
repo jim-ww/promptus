@@ -48,11 +48,57 @@ func TestPrepareMatchesBash(t *testing.T) {
 	}
 }
 
-func TestPrepareCommandPosition(t *testing.T) {
-	for _, line := range []string{"", "myc", "X=1 myc", "echo a | myc", "X=1"} {
-		buf := []rune(line)
-		if _, ok := Prepare(buf, len(buf), DefaultWordBreaks); ok {
-			t.Errorf("%q: prepared, want command position", line)
+// Recorded from bash 5.3 with `complete -I`, `complete -E` and a spec for
+// mycmd: which compspec bash used (first step that applies with all three
+// defined), and COMP_LINE, COMP_POINT, COMP_CWORD, $3, COMP_WORDS; steps ""
+// when bash used none.
+var initialCases = []struct {
+	line, steps, compLine string
+	point, cword          int
+	prev                  string
+	words                 []string
+}{
+	{"ec", "i", "ec", 2, 0, "ec", []string{"ec"}},
+	{"X=1 ec", "i", "ec", 2, 0, "ec", []string{"ec"}},
+	{"echo a | ec", "i", "ec", 2, 0, "ec", []string{"ec"}},
+	{"", "ei", "", 0, -1, "", nil},
+	{" ", "i", "", 0, -1, "", nil},
+	{"echo a; ", "i", "", 0, -1, "", nil},
+	{"X=1 ", "", "", 0, 0, "", nil},
+	{"mycmd a", "c", "mycmd a", 7, 1, "mycmd", []string{"mycmd", "a"}},
+	{"myc", "i", "myc", 3, 0, "myc", []string{"myc"}},
+	{"(ec", "i", "ec", 2, 0, "ec", []string{"ec"}},
+	{"echo a && ", "i", "", 0, -1, "", nil},
+	{"  ec", "i", "ec", 2, 0, "ec", []string{"ec"}},
+	{"mycmd", "i", "mycmd", 5, 0, "mycmd", []string{"mycmd"}},
+	{"mycmd ", "c", "mycmd ", 6, 1, "mycmd", []string{"mycmd", ""}},
+	{"X=1 Y=2 myc", "i", "myc", 3, 0, "myc", []string{"myc"}},
+	{"X=1 mycmd b", "c", "mycmd b", 7, 1, "mycmd", []string{"mycmd", "b"}},
+	{"echo a >| ec", "", "", 0, 0, "", nil},
+	{"echo a >&ec", "", "", 0, 0, "", nil},
+	{"{ ec", "i", "ec", 2, 0, "ec", []string{"ec"}},
+	{"echo `ec", "", "", 0, 0, "", nil},
+	{"echo `ls` ec", "", "", 0, 0, "", nil},
+	{`"ec`, "", "", 0, 0, "", nil},
+	{`echo "a" | "ec`, "", "", 0, 0, "", nil},
+	{"mycmd a; X=1", "", "", 0, 0, "", nil},
+	{"echo a|ec", "i", "ec", 2, 0, "ec", []string{"ec"}},
+}
+
+func TestPrepareInitialWord(t *testing.T) {
+	for _, tt := range initialCases {
+		buf := []rune(tt.line)
+		r, ok := Prepare(buf, len(buf), DefaultWordBreaks)
+		if !ok {
+			if tt.steps != "" {
+				t.Errorf("%q: not prepared, want steps %q", tt.line, tt.steps)
+			}
+			continue
+		}
+		got := []any{r.Steps, r.Line, r.Point, r.CWord, r.Prev, r.Words}
+		want := []any{tt.steps, tt.compLine, tt.point, tt.cword, tt.prev, tt.words}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%q:\n got  %q\n want %q", tt.line, got, want)
 		}
 	}
 }

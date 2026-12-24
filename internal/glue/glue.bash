@@ -101,13 +101,31 @@ __promptus_compgen_arr() { # array compgen-args...
 	fi
 }
 
+# the compspec for a step of the editor's request (complete/pcomp.go
+# Request.Steps) into __p_spec, and the name the function gets as $1 into
+# __p_name: the command's (its name, basename, then -D), -I, -E (then -D)
+__promptus_findspec() { # step
+	case $1 in
+	C) complete -p -I &>/dev/null || return ;&
+	c)
+		__p_name=$__p_cmd
+		__p_spec=$(complete -p -- "$__p_cmd" 2>/dev/null) ||
+			{ [[ $__p_cmd == */* ]] && __p_spec=$(complete -p -- "${__p_cmd##*/}" 2>/dev/null); } ||
+			__p_spec=$(complete -p -D 2>/dev/null)
+		;;
+	i) __p_name=_InitialWorD_ __p_spec=$(complete -p -I 2>/dev/null) ;;
+	e) __p_name=_EmptycmD_ __p_spec=$(complete -p -E 2>/dev/null) || __p_spec=$(complete -p -D 2>/dev/null) ;;
+	*) return 1 ;;
+	esac
+}
+
 # Programmable completion as bash runs it from readline (pcomplete.c
-# programmable_completions, gen_compspec_completions): the spec of the
-# command, else of its basename, else the default (-D); retried when a
-# function returns 124 and the spec changed. The editor computed the
-# COMP_* values (complete/pcomp.go). Replies with the matches and the
-# readline options (-o, compopt) that apply to them.
-__promptus_pcomp() { # fields point cword
+# programmable_completions, gen_compspec_completions): the first compspec of
+# the request's steps; retried when a function returns 124 and the compspec
+# changed. The editor computed the COMP_* values (complete/pcomp.go).
+# Replies with the matches and the readline options (-o, compopt) that apply
+# to them.
+__promptus_pcomp() { # fields point cword steps
 	local -a __p_f=()
 	local __p_rest=$1$'\x1f'
 	while [[ $__p_rest ]]; do
@@ -118,15 +136,16 @@ __promptus_pcomp() { # fields point cword
 	local COMP_LINE=${__p_f[3]} COMP_POINT=$2 COMP_CWORD=$3 COMP_TYPE=9 COMP_KEY=9
 	local -a COMP_WORDS=("${__p_f[@]:4}") COMPREPLY=()
 
-	local __p_spec __p_last= __p_try __p_status __p_found=0
+	local __p_spec __p_name __p_last= __p_try __p_status __p_found=0 __p_steps=${4:-c}
 	local __p_func __p_ccmd __p_filt __p_pre __p_suf __p_fileacts
 	local -a __p_acts=() __p_res=() __p_tmp=()
 	local -A __p_opt=()
+	while [[ $__p_steps ]] && ! __promptus_findspec "${__p_steps:0:1}"; do
+		__p_steps=${__p_steps:1}
+	done
 	for ((__p_try = 0; __p_try < 4; __p_try++)); do
-		__p_spec=$(complete -p -- "$__p_cmd" 2>/dev/null) ||
-			{ [[ $__p_cmd == */* ]] && __p_spec=$(complete -p -- "${__p_cmd##*/}" 2>/dev/null); } ||
-			__p_spec=$(complete -p -D 2>/dev/null) || break
-		[[ $__p_spec == "$__p_last" ]] && break
+		((__p_try == 0)) || __promptus_findspec "${__p_steps:0:1}" || break
+		[[ $__p_spec && $__p_spec != "$__p_last" ]] || break
 		__p_last=$__p_spec
 		__promptus_parse_spec "$__p_spec" || break
 
@@ -137,7 +156,7 @@ __promptus_pcomp() { # fields point cword
 			# compopt without a name only works inside completion started by
 			# readline; record its changes instead
 			compopt() { __promptus_compopt "$@"; }
-			"$__p_func" "$__p_cmd" "$__p_text" "$__p_prev" </dev/null >/dev/null 2>&1
+			"$__p_func" "$__p_name" "$__p_text" "$__p_prev" </dev/null >/dev/null 2>&1
 			__p_status=$?
 			unset -f compopt
 			((__p_status == 124)) && continue

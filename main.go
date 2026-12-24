@@ -267,7 +267,7 @@ func (s *session) runWidget(i int, line string, point int) (string, int, error) 
 // programmable asks bash to run the completion spec for the request.
 func (s *session) programmable(r complete.Request) (complete.Result, error) {
 	fields := append([]string{r.Cmd, r.Text, r.Prev, r.Line}, r.Words...)
-	s.conn.Send("pcomp", strings.Join(fields, "\x1f"), strconv.Itoa(r.Point), strconv.Itoa(r.CWord))
+	s.conn.Send("pcomp", strings.Join(fields, "\x1f"), strconv.Itoa(r.Point), strconv.Itoa(r.CWord), r.Steps)
 	if err := s.conn.Flush(); err != nil {
 		return complete.Result{}, err
 	}

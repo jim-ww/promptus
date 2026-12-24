@@ -224,3 +224,15 @@ func TestUserAndHostCompletion(t *testing.T) {
 	s.keys("Tab")
 	s.waitLast("$ echo ~root/")
 }
+
+func TestInitialAndEmptyCompletion(t *testing.T) {
+	s := start(t, opts{before: `_iw() { COMPREPLY=($(compgen -W "initial-$1" -- "$2")); }
+_ew() { COMPREPLY=(empty-$1); }
+complete -I -F _iw
+complete -E -F _ew`})
+	s.typ("ini")
+	s.keys("Tab")
+	s.waitLast("$ initial-_InitialWorD_")
+	s.keys("C-u", "Tab")
+	s.waitLast("$ empty-_EmptycmD_")
+}

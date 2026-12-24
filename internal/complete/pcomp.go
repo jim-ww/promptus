@@ -24,6 +24,11 @@ type Request struct {
 	CWord     int      // COMP_CWORD
 	TextStart int      // rune index in the buffer where Text starts
 	Quote     rune     // open quote before Text, 0 if none
+	// Steps are the compspecs to try, in order, until one is defined:
+	// 'c' the command's (its name, basename, then -D), 'i' -I (initial
+	// word), 'e' -E (empty command, then -D), 'C' the command's only if -I
+	// is defined
+	Steps string
 }
 
 const commandSeparators = ";|&{(`"
@@ -31,46 +36,245 @@ const commandSeparators = ";|&{(`"
 // DefaultWordBreaks is bash's COMP_WORDBREAKS default.
 const DefaultWordBreaks = " \t\n\"'@><=;|&(:"
 
-// Prepare builds the request for completing at pos, or returns false when
-// the word is in command position (bash then completes command names).
+// Prepare decides whether bash would use programmable completion at pos
+// and builds the request; false means bash's default completion (command
+// names in command position, else file names). Port of
+// attempt_shell_completion.
 func Prepare(buf []rune, pos int, breaks string) (Request, bool) {
 	line := string(buf)
 	point := len(string(buf[:pos]))
+	start, quote := completionWord(line, point, breaks)
+	end := point
+	text := line[start:end]
 
-	start := findCmdStart(line, point)
-	end := skipToDelim(line, point, commandSeparators, true)
+	inCmd, ti := inCommandPosition(line, start, end, text)
+	if inCmd > 0 && invalidCompletion(line, ti) {
+		return Request{}, false
+	}
+	if strings.HasPrefix(text, "`") {
+		return Request{}, false // command substitution completion
+	}
+	// programmable completion unless in command position with a word, where
+	// only a -I compspec gets it
+	gated := false
+	if inCmd != 0 && text != "" {
+		if inCmd < 0 {
+			return Request{}, false
+		}
+		gated = true
+	}
 
-	// skip assignments preceding the command name
-	var name string
+	s := findCmdStart(line, start)
+	e := skipToDelim(line, end, commandSeparators, true)
+	var n string
 	var s1, e1 int
-	for s := start; ; s = e1 + 1 {
-		if s > point || s > len(line) {
-			return Request{}, false // completing an assignment or empty command
+	wasAssignment := false
+	for {
+		if s > len(line) || wasAssignment && s > point {
+			s1, s = e1, e1
+			break
+		} else if s > e {
+			s, s1, e, e1 = start, start, end, end
 		}
 		s1, e1 = findCmdName(line, s)
-		name = line[s1:e1]
-		if !isAssignmentWord(name) {
+		n = line[s1:e1]
+		s = e1 + 1
+		if wasAssignment = isAssignmentWord(n); !wasAssignment {
 			break
 		}
 	}
-	if name == "" || point <= e1 {
-		return Request{}, false // in or before the command name
-	}
+	s = s1
 
-	textStart, quote := completionWord(line, point, breaks)
+	steps := ""
+	isWS := func(i int) bool { return i >= 0 && i < len(line) && (line[i] == ' ' || line[i] == '\t') }
+	switch {
+	case start == 0 && end == 0 && e != 0 && e1 < len(line) && text == "":
+	case start == end && start == s1 && e != 0 && e1 > end:
+	case start == 0 && start == end && start < s1 && e != 0 && e1 > end && text == "":
+		steps = "e"
+	case e == 0 && e == s && text == "":
+		steps = "e"
+	case start == end && text == "" && s1 > start && isWS(start):
+	case e > s && !wasAssignment && e1 == end && e == len(line) && !isWS(e-1):
+		inCmd = b2i(s == start && n == text)
+	case e > s && !wasAssignment:
+		// the command's compspec; for the command word a -I one wins
+		steps, inCmd = "c", 0
+		if s == start {
+			steps = "ic"
+		}
+	case s >= e && n == "" && text == "" && start > 0 && !wasAssignment && strings.IndexByte(commandSeparators, line[start-1]) >= 0:
+		inCmd = 1
+	case s >= e && n == "" && text == "" && start > 0:
+		inCmd += b2i(wasAssignment)
+	case s == start && e == end && n == text && start > 0:
+		inCmd = 1
+	}
+	if inCmd > 0 && !strings.Contains(steps, "i") {
+		steps += "i"
+	}
+	if gated {
+		// bash got here only because -I is defined
+		steps = strings.ReplaceAll(steps, "c", "C")
+	}
+	if steps == "" {
+		return Request{}, false
+	}
+	if strings.Contains(steps, "i") && s > point {
+		s = point
+	}
+	e = min(e, len(line))
+
 	r := Request{
-		Cmd:       name,
-		Text:      line[textStart:point],
-		Line:      line[s1:end],
-		Point:     point - s1,
-		TextStart: len([]rune(line[:textStart])),
+		Cmd:       n,
+		Text:      text,
+		Line:      line[s:e],
+		Point:     point - s,
+		TextStart: len([]rune(line[:start])),
 		Quote:     quote,
+		Steps:     steps,
 	}
 	r.Words, r.CWord = splitAtDelims(r.Line, breaks, r.Point)
-	if r.CWord > 0 && r.CWord <= len(r.Words) {
-		r.Prev = r.Words[r.CWord-1]
+	if len(r.Words) > 0 { // build_arg_list
+		r.Prev = r.Words[min(max(r.CWord-1, 0), len(r.Words)-1)]
 	}
 	return r, true
+}
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// inCommandPosition: 1 if the word at start can be a command word, -1 if it
+// follows a separator that is not one, 0 otherwise; and the index of the
+// character before the word (bash's ti).
+func inCommandPosition(line string, start, end int, text string) (int, int) {
+	ti := start - 1
+	ws := func() {
+		for ti >= 0 && (line[ti] == ' ' || line[ti] == '\t') {
+			ti--
+		}
+	}
+	ws()
+	if ti >= 0 && (line[ti] == '"' || line[ti] == '\'') {
+		ti--
+		ws()
+	}
+	in := 0
+	switch {
+	case ti < 0:
+		in = 1
+	case strings.IndexByte(commandSeparators, line[ti]) >= 0:
+		if !charIsQuoted(line, ti) {
+			in = 1
+		}
+		if in == 1 && line[ti] == '(' && ti > 0 && strings.IndexByte("?*+@!", line[ti-1]) >= 0 && !charIsQuoted(line, ti-1) {
+			in = -1 // extglob pattern
+		}
+		if in == 1 && checkRedir(line, ti) {
+			in = -1
+		}
+	}
+	if in > 0 && ti >= 0 && line[ti] == '`' && !strings.HasPrefix(text, "`") && !unclosedPair(line, end, "`") {
+		in = -1
+	}
+	return in, ti
+}
+
+// checkRedir: >&, <&, >| and ${ are not command separators.
+func checkRedir(line string, ti int) bool {
+	c := line[ti]
+	var prev, next byte
+	if ti > 0 {
+		prev = line[ti-1]
+	}
+	if ti+1 < len(line) {
+		next = line[ti+1]
+	}
+	return c == '&' && (prev == '<' || prev == '>') || c == '|' && prev == '>' ||
+		c == '{' && prev == '$' && !(next == ' ' || next == '\t' || next == '\n' || next == '|')
+}
+
+// invalidCompletion flags a ( after a word: a syntax error.
+func invalidCompletion(line string, ind int) bool {
+	if ind > 0 && line[ind] == '(' && strings.IndexByte("$<>", line[ind-1]) >= 0 {
+		return false
+	}
+	pind := ind - 1
+	for pind > 0 && (line[pind] == ' ' || line[pind] == '\t') {
+		pind--
+	}
+	if ind >= 0 && pind <= 0 && line[ind] == '(' {
+		return false
+	}
+	return ind > 0 && line[ind] == '(' && strings.IndexByte(commandSeparators, line[pind]) < 0
+}
+
+// charIsQuoted reports whether line[i] is escaped or inside quotes.
+func charIsQuoted(line string, eindex int) bool {
+	i := 0
+	for i <= eindex {
+		c := line[i]
+		switch {
+		case c == '\\':
+			if i+1 >= eindex {
+				return i+1 == eindex
+			}
+			i += 2
+		case c == '$' && i+2 < len(line) && line[i+1] == '\'':
+			if i = skipDollarSingle(line, i+2); i > eindex {
+				return true
+			}
+		case c == '\'' || c == '"':
+			if i = skipQuoted(line, i); i > eindex {
+				return true
+			}
+		default:
+			i++
+		}
+	}
+	return false
+}
+
+// skipQuoted returns the index after the quoted string starting at i.
+func skipQuoted(line string, i int) int {
+	if line[i] == '\'' {
+		if j := strings.IndexByte(line[i+1:], '\''); j >= 0 {
+			return i + j + 2
+		}
+		return len(line) + 1
+	}
+	return skipDouble(line, i+1)
+}
+
+// unclosedPair reports whether openstr occurs an odd number of times,
+// unquoted, up to eindex.
+func unclosedPair(line string, eindex int, openstr string) bool {
+	i, open := 0, false
+	for i <= eindex && i < len(line) {
+		switch {
+		case line[i] == '\\':
+			if i+1 > eindex {
+				return open
+			} else if i+1 == eindex {
+				return false
+			}
+			i += 2
+		case strings.HasPrefix(line[i:], openstr):
+			open = !open
+			i += len(openstr)
+		case line[i] == '\'' || line[i] == '"':
+			if i = skipQuoted(line, i); i > eindex {
+				return false
+			}
+		default:
+			i++
+		}
+	}
+	return open
 }
 
 func findCmdStart(line string, point int) int {
@@ -267,7 +471,7 @@ func skipBalanced(s string, i int, open byte) int {
 // SD_NOQUOTEDELIM|SD_COMPLETE).
 func splitAtDelims(s, delims string, sentinel int) ([]string, int) {
 	if s == "" {
-		return nil, 0
+		return nil, -1 // bash's cw 0, less one
 	}
 	var d2 strings.Builder // non-whitespace delimiters
 	for i := 0; i < len(delims); i++ {
