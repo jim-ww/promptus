@@ -23,23 +23,32 @@ __promptus_recv() {
 	fi
 }
 
-# Last PROMPT_COMMAND entry. Expands PS1 once and makes bash display the
-# result through a placeholder, so the editor knows the prompt without a
-# second expansion (command substitutions in PS1 run once, as in bash).
+# Last PROMPT_COMMAND entry. Rebinds keys after a fallback, outside of
+# readline.
 __promptus_precmd() {
 	local st=$?
-	[[ $PS1 == "$__promptus_ps1_placeholder" ]] || __promptus_ps1=$PS1
-	local p=${__promptus_ps1//\\[/$'\001'}
-	p=${p//\\]/$'\002'}
-	__promptus_prompt=${p@P}
-	PS1=$__promptus_ps1_placeholder
+	((__promptus_disabled == 1)) && __promptus_unbind
 	__promptus_ps0=
 	return "$st"
 }
 
+# Prompt variables must never be assigned inside the widget: bash keeps raw
+# pointers to their values while reading a line (parse.y prompt_again).
+__promptus_expand_prompt() {
+	local p=${PS1//\\[/$'\001'}
+	p=${p//\\]/$'\002'}
+	__promptus_prompt=${p@P}
+}
+
 __promptus_edit() {
+	((__promptus_disabled)) && return
 	local kind len arg body
-	PS1=$__promptus_ps1
+	__promptus_expand_prompt
+	# writing to a dead editor would kill bash with SIGPIPE
+	if ! kill -0 "$__promptus_pid" 2>/dev/null; then
+		__promptus_disable
+		return
+	fi
 	__promptus_send_edit 2>/dev/null || { __promptus_disable; return; }
 	while __promptus_recv; do
 		case $kind in
@@ -72,15 +81,24 @@ __promptus_complete() {
 	__promptus_send cands "" "$out"
 }
 
+# Falls back to plain readline. Called from the widget, while readline is
+# executing the key's macro: the key bindings must not change now (readline
+# would continue reading the freed macro), so only the accept step is made
+# harmless; the typed text stays in readline's buffer. Keys are rebound by
+# the next __promptus_precmd.
 __promptus_disable() {
+	__promptus_disabled=1
+	bind '"\C-x\C-_a": redraw-current-line'
+	__promptus_ps0=
+	{ exec {__promptus_out}>&- {__promptus_in}<&-; } 2>/dev/null
+}
+
+__promptus_unbind() {
 	local k
 	for k in "${__promptus_keys[@]}"; do
 		bind "\"$k\": self-insert"
 	done
-	[[ $PS1 == "$__promptus_ps1_placeholder" ]] && PS1=$__promptus_ps1
-	PS0=${PS0#'${__promptus_ps0}'}
-	PROMPT_COMMAND=("${PROMPT_COMMAND[@]/__promptus_precmd/}")
-	exec {__promptus_out}>&- {__promptus_in}<&- 2>/dev/null
+	__promptus_disabled=2
 }
 
 __promptus_init() {
@@ -93,15 +111,17 @@ __promptus_init() {
 	set +m
 	coproc __PROMPTUS { exec @EXE@ editor; } 2>/dev/null
 	[[ $jc == *m* ]] && set -m
-	disown "$__PROMPTUS_PID" 2>/dev/null
-	__promptus_in=${__PROMPTUS[0]} __promptus_out=${__PROMPTUS[1]}
+	__promptus_pid=$__PROMPTUS_PID
+	disown "$__promptus_pid" 2>/dev/null
+	# own copies: bash closes the coproc fds itself when the editor exits,
+	# after which their numbers may be reused
+	exec {__promptus_in}<&"${__PROMPTUS[0]}" {__promptus_out}>&"${__PROMPTUS[1]}"
 
 	local cmds
 	cmds=$(compgen -b; compgen -k; compgen -a; compgen -A function)
 	__promptus_send commands "" "$cmds"
 
-	__promptus_ps1_placeholder='${__promptus_prompt}'
-	__promptus_ps1=$PS1
+	__promptus_disabled=0
 	PROMPT_COMMAND=(${PROMPT_COMMAND[@]+"${PROMPT_COMMAND[@]}"} __promptus_precmd)
 	PS0='${__promptus_ps0}'$PS0
 
