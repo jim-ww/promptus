@@ -288,22 +288,26 @@ __promptus_edit() { # key lastarg
 # the next __promptus_precmd.
 __promptus_disable() {
 	__promptus_disabled=1
-	bind '"\C-x\C-_a": redraw-current-line'
+	bind -m emacs '"\C-x\C-_a": redraw-current-line'
+	bind -m vi-insert '"\C-x\C-_a": redraw-current-line'
 	__promptus_ps0=
 	{ exec {__promptus_out}>&- {__promptus_in}<&-; } 2>/dev/null
 }
 
 __promptus_unbind() {
-	local k
-	for k in "${__promptus_keys[@]}"; do
-		bind "\"$k\": self-insert"
+	local k km
+	for km in emacs vi-insert; do
+		for k in "${__promptus_keys[@]}"; do
+			bind -m "$km" "\"$k\": self-insert"
+		done
+		bind -m "$km" '"\e[A": previous-history'
+		bind -m "$km" '"\eOA": previous-history'
+		bind -m "$km" '"\e[B": next-history'
+		bind -m "$km" '"\eOB": next-history'
+		bind -m "$km" '"\t": complete'
 	done
-	bind '"\e[A": previous-history'
-	bind '"\eOA": previous-history'
-	bind '"\e[B": next-history'
-	bind '"\eOB": next-history'
-	bind '"\t": complete'
-	bind '"\C-r": reverse-search-history'
+	bind -m emacs '"\C-r": reverse-search-history'
+	bind -m vi-insert '"\C-r": reverse-search-history'
 	__promptus_bind_widgets
 	__promptus_disabled=2
 }
@@ -354,12 +358,15 @@ __promptus_init() {
 	PS0='${__promptus_ps0}'$PS0
 
 	__promptus_keys=(@KEYS@)
-	bind -x '"\C-x\C-_e": __promptus_edit "" "$_"'
-	bind -x '"\C-x\C-_U": __promptus_edit up "$_"'
-	bind -x '"\C-x\C-_D": __promptus_edit down "$_"'
-	bind -x '"\C-x\C-_T": __promptus_edit tab "$_"'
-	bind -x '"\C-x\C-_R": __promptus_edit C-r "$_"'
-	bind -f @KEYS_FILE@
+	local km
+	for km in emacs vi-insert; do
+		bind -m "$km" -x '"\C-x\C-_e": __promptus_edit "" "$_"'
+		bind -m "$km" -x '"\C-x\C-_U": __promptus_edit up "$_"'
+		bind -m "$km" -x '"\C-x\C-_D": __promptus_edit down "$_"'
+		bind -m "$km" -x '"\C-x\C-_T": __promptus_edit tab "$_"'
+		bind -m "$km" -x '"\C-x\C-_R": __promptus_edit C-r "$_"'
+		bind -m "$km" -f @KEYS_FILE@
+	done
 	__promptus_bind_widgets
 }
 

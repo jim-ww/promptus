@@ -50,10 +50,20 @@ type Editor struct {
 	cols, rows  int
 	cursorRow   int // cursor row relative to the prompt row
 
+	vi       viState
+	yank     []rune // last killed or yanked text
+	undo     []snapshot
+	inserted bool // last key inserted text (consecutive inserts are one undo step)
+
 	// history search (Up/Down)
 	histQuery   []rune
 	histMatches []string
 	histIdx     int
+}
+
+type snapshot struct {
+	buf []rune
+	pos int
 }
 
 func New(t *tty.TTY, h *history.History) *Editor {
@@ -97,6 +107,9 @@ func (e *Editor) Edit(sh Shell, prompt, line string, point int, key string) (str
 	e.menu = nil
 	e.search = nil
 	e.histIdx = -1
+	e.vi = viState{}
+	e.undo = e.undo[:0]
+	e.inserted = false
 	e.cursorRow = 0
 	e.cols, e.rows = e.tty.Size()
 
@@ -128,6 +141,9 @@ func (e *Editor) Edit(sh Shell, prompt, line string, point int, key string) (str
 }
 
 func (e *Editor) done(r result) (string, Outcome, string, error) {
+	if e.sh.Vi && r != resAccept {
+		defer e.tty.Write([]byte(cursorReset))
+	}
 	switch r {
 	case resCancel:
 		e.cancelled()
@@ -142,7 +158,29 @@ func (e *Editor) done(r result) (string, Outcome, string, error) {
 	return string(e.buf), Accept, ps0, nil
 }
 
+// handle processes a key, recording an undo step when it changes the buffer.
 func (e *Editor) handle(k Key) result {
+	before := snapshot{append([]rune{}, e.buf...), e.pos}
+	r := e.dispatch(k)
+	isInsert := k.Rune != 0 && e.search == nil && !e.vi.normal
+	if k.Name != "C-_" && !(e.vi.normal && k.Rune == 'u') && string(before.buf) != string(e.buf) {
+		if !isInsert || !e.inserted {
+			e.undo = append(e.undo, before)
+		}
+	}
+	e.inserted = isInsert
+	return r
+}
+
+func (e *Editor) undoLast() {
+	if n := len(e.undo); n > 0 {
+		s := e.undo[n-1]
+		e.undo = e.undo[:n-1]
+		e.buf, e.pos = s.buf, min(s.pos, len(s.buf))
+	}
+}
+
+func (e *Editor) dispatch(k Key) result {
 	if k.Name == "resize" {
 		e.cols, e.rows = e.tty.Size()
 		return resNone
@@ -164,6 +202,21 @@ func (e *Editor) handle(k Key) result {
 		}
 		e.menu = nil
 	}
+	if e.sh.Vi {
+		if e.vi.normal {
+			return e.viKey(k)
+		}
+		if k.Name == "esc" {
+			e.viEnterNormal()
+			return resNone
+		}
+	}
+	return e.handleEmacs(k)
+}
+
+// handleEmacs handles keys outside vi command mode (readline's emacs keymap;
+// vi insert mode shares most of it).
+func (e *Editor) handleEmacs(k Key) result {
 	if k.Rune != 0 {
 		e.insert(k.Rune)
 		return resNone
@@ -216,11 +269,10 @@ func (e *Editor) handle(k Key) result {
 			e.buf = append(e.buf[:e.pos], e.buf[e.pos+1:]...)
 		}
 	case "C-u":
-		e.buf = append([]rune{}, e.buf[e.pos:]...)
-		e.pos = 0
+		e.kill(0, e.pos)
 	case "C-k":
-		e.buf = e.buf[:e.pos]
-	case "C-w", "M-backspace":
+		e.kill(e.pos, len(e.buf))
+	case "C-w":
 		i := e.pos
 		for i > 0 && unicode.IsSpace(e.buf[i-1]) {
 			i--
@@ -228,11 +280,21 @@ func (e *Editor) handle(k Key) result {
 		for i > 0 && !unicode.IsSpace(e.buf[i-1]) {
 			i--
 		}
-		e.buf = append(e.buf[:i], e.buf[e.pos:]...)
-		e.pos = i
+		e.kill(i, e.pos)
+	case "M-backspace":
+		e.kill(wordLeft(e.buf, e.pos), e.pos)
 	case "M-d":
-		j := wordRight(e.buf, e.pos)
-		e.buf = append(e.buf[:e.pos], e.buf[j:]...)
+		e.kill(e.pos, wordRight(e.buf, e.pos))
+	case "C-y":
+		e.insert(e.yank...)
+	case "C-_":
+		e.undoLast()
+	case "C-t":
+		if e.pos > 0 && len(e.buf) > 1 {
+			i := min(e.pos, len(e.buf)-1)
+			e.buf[i-1], e.buf[i] = e.buf[i], e.buf[i-1]
+			e.pos = i + 1
+		}
 	case "C-l":
 		e.tty.Write([]byte("\x1b[H\x1b[2J"))
 		e.cursorRow = 0
@@ -258,6 +320,16 @@ func (e *Editor) runWidget(i int) {
 	}
 	e.buf = []rune(line)
 	e.pos = min(max(point, 0), len(e.buf))
+}
+
+// kill removes buf[i:j] into the yank buffer.
+func (e *Editor) kill(i, j int) {
+	if i >= j {
+		return
+	}
+	e.yank = append([]rune{}, e.buf[i:j]...)
+	e.buf = append(e.buf[:i], e.buf[j:]...)
+	e.pos = i
 }
 
 func (e *Editor) insert(r ...rune) {

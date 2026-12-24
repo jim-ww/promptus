@@ -151,6 +151,13 @@ func (e *Editor) render() {
 	if col > 0 {
 		out.WriteString("\x1b[" + strconv.Itoa(col) + "C")
 	}
+	if e.sh.Vi {
+		if e.vi.normal {
+			out.WriteString(cursorBlock)
+		} else {
+			out.WriteString(cursorBar)
+		}
+	}
 	out.WriteString("\x1b[?25h")
 	e.cursorRow = row
 	e.tty.Write([]byte(out.String()))
@@ -159,7 +166,11 @@ func (e *Editor) render() {
 // finish clears everything from the prompt row down and leaves the cursor at
 // its column 0, where readline redraws the prompt and the final line.
 func (e *Editor) finish() {
-	e.tty.Write([]byte(up(e.cursorRow) + "\r\x1b[J"))
+	reset := ""
+	if e.sh.Vi {
+		reset = cursorReset
+	}
+	e.tty.Write([]byte(up(e.cursorRow) + "\r\x1b[J" + reset))
 	e.cursorRow = 0
 }
 
