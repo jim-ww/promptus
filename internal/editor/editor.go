@@ -18,6 +18,10 @@ type Shell struct {
 	Commands  func() []string
 	Vars      func() []string
 	AutoCD    bool
+
+	// programmable completion (bash `complete` specs), run in bash
+	WordBreaks   string
+	Programmable func(complete.Request) (complete.Result, error)
 }
 
 type Editor struct {
@@ -247,13 +251,18 @@ func (e *Editor) historyMove(dir int) {
 	e.pos = len(e.buf)
 }
 
+// complete runs the command's programmable completion if it has one (as
+// bash does), else the built-in completers.
 func (e *Editor) complete() {
-	start, cands := complete.Complete(e.buf, e.pos, complete.Source{
-		Cwd:      e.sh.Cwd,
-		Commands: e.sh.Commands,
-		Vars:     e.sh.Vars,
-		AutoCD:   e.sh.AutoCD,
-	})
+	start, cands, ok := e.programmable()
+	if !ok {
+		start, cands = complete.Complete(e.buf, e.pos, complete.Source{
+			Cwd:      e.sh.Cwd,
+			Commands: e.sh.Commands,
+			Vars:     e.sh.Vars,
+			AutoCD:   e.sh.AutoCD,
+		})
+	}
 	switch len(cands) {
 	case 0:
 		return
@@ -265,6 +274,25 @@ func (e *Editor) complete() {
 		e.replace(start, e.pos, p)
 	}
 	e.menu = &menu{cands: cands, start: start, end: e.pos, orig: append([]rune{}, e.buf[start:e.pos]...), sel: -1}
+}
+
+func (e *Editor) programmable() (int, []complete.Candidate, bool) {
+	if e.sh.Programmable == nil {
+		return 0, nil, false
+	}
+	breaks := e.sh.WordBreaks
+	if breaks == "" {
+		breaks = complete.DefaultWordBreaks
+	}
+	req, ok := complete.Prepare(e.buf, e.pos, breaks)
+	if !ok {
+		return 0, nil, false
+	}
+	res, err := e.sh.Programmable(req)
+	if err != nil || res.Fallback() {
+		return 0, nil, false
+	}
+	return req.TextStart, res.Candidates(req, e.sh.Cwd), true
 }
 
 // menuKey handles a key while the completion menu is open; false closes the

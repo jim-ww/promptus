@@ -9,8 +9,9 @@ __promptus_send() { # kind args body
 # of the last command and the key that started the editor
 __promptus_send_edit() { # status key
 	local point=$READLINE_POINT LC_ALL=C
-	printf 'cwd %d\n%spath %d\n%sprompt %d\n%sedit %d %d %d %s\n%s' \
-		"${#PWD}" "$PWD" "${#PATH}" "$PATH" "${#__promptus_prompt}" "$__promptus_prompt" \
+	printf 'cwd %d\n%spath %d\n%swordbreaks %d\n%sprompt %d\n%sedit %d %d %d %s\n%s' \
+		"${#PWD}" "$PWD" "${#PATH}" "$PATH" "${#COMP_WORDBREAKS}" "$COMP_WORDBREAKS" \
+		"${#__promptus_prompt}" "$__promptus_prompt" \
 		"${#READLINE_LINE}" "$point" "$1" "${2:--}" "$READLINE_LINE" >&"$__promptus_out"
 }
 
@@ -60,6 +61,155 @@ __promptus_compgen() { # var compgen-args...
 	fi
 }
 
+# compgen into an array; compgen -V (bash 5.3) avoids a subshell
+__promptus_compgen_arr() { # array compgen-args...
+	local -n __promptus_arr=$1
+	shift
+	if ((__promptus_compgen_v)); then
+		compgen -V __promptus_arr "$@" 2>/dev/null
+	else
+		mapfile -t __promptus_arr < <(compgen "$@" 2>/dev/null)
+	fi
+}
+
+# Programmable completion as bash runs it from readline (pcomplete.c
+# programmable_completions, gen_compspec_completions): the spec of the
+# command, else of its basename, else the default (-D); retried when a
+# function returns 124 and the spec changed. The editor computed the
+# COMP_* values (complete/pcomp.go). Replies with the matches and the
+# readline options (-o, compopt) that apply to them.
+__promptus_pcomp() { # fields point cword
+	local -a __p_f=()
+	local __p_rest=$1$'\x1f'
+	while [[ $__p_rest ]]; do
+		__p_f+=("${__p_rest%%$'\x1f'*}")
+		__p_rest=${__p_rest#*$'\x1f'}
+	done
+	local __p_cmd=${__p_f[0]} __p_text=${__p_f[1]} __p_prev=${__p_f[2]}
+	local COMP_LINE=${__p_f[3]} COMP_POINT=$2 COMP_CWORD=$3 COMP_TYPE=9 COMP_KEY=9
+	local -a COMP_WORDS=("${__p_f[@]:4}") COMPREPLY=()
+
+	local __p_spec __p_last= __p_try __p_status __p_found=0
+	local __p_func __p_ccmd __p_filt __p_pre __p_suf __p_fileacts
+	local -a __p_acts=() __p_res=() __p_tmp=()
+	local -A __p_opt=()
+	for ((__p_try = 0; __p_try < 4; __p_try++)); do
+		__p_spec=$(complete -p -- "$__p_cmd" 2>/dev/null) ||
+			{ [[ $__p_cmd == */* ]] && __p_spec=$(complete -p -- "${__p_cmd##*/}" 2>/dev/null); } ||
+			__p_spec=$(complete -p -D 2>/dev/null) || break
+		[[ $__p_spec == "$__p_last" ]] && break
+		__p_last=$__p_spec
+		__promptus_parse_spec "$__p_spec" || break
+
+		__p_res=()
+		((${#__p_acts[@]})) && __promptus_compgen_arr __p_res "${__p_acts[@]}" -- "$__p_text"
+		if [[ $__p_func ]]; then
+			COMPREPLY=()
+			# compopt without a name only works inside completion started by
+			# readline; record its changes instead
+			compopt() { __promptus_compopt "$@"; }
+			"$__p_func" "$__p_cmd" "$__p_text" "$__p_prev" </dev/null >/dev/null 2>&1
+			__p_status=$?
+			unset -f compopt
+			((__p_status == 124)) && continue
+			__p_res+=("${COMPREPLY[@]}")
+		fi
+		if [[ $__p_ccmd ]]; then
+			__promptus_compgen_arr __p_tmp -C "$__p_ccmd" -- "$__p_text"
+			__p_res+=("${__p_tmp[@]}")
+		fi
+		__p_found=1
+		break
+	done
+	if ((!__p_found)); then
+		__promptus_send pcomp nospec ""
+		return
+	fi
+
+	if [[ $__p_filt ]]; then
+		local __p_neg=0 __p_pat=$__p_filt __p_m
+		[[ $__p_pat == '!'* ]] && { __p_neg=1; __p_pat=${__p_pat#!}; }
+		__p_pat=${__p_pat//&/"$__p_text"}
+		__p_tmp=()
+		for __p_m in "${__p_res[@]}"; do
+			if [[ $__p_m == $__p_pat ]]; then
+				((__p_neg)) && __p_tmp+=("$__p_m")
+			else
+				((__p_neg)) || __p_tmp+=("$__p_m")
+			fi
+		done
+		__p_res=("${__p_tmp[@]}")
+	fi
+	[[ $__p_pre ]] && __p_res=("${__p_res[@]/#/"$__p_pre"}")
+	[[ $__p_suf ]] && __p_res=("${__p_res[@]/%/"$__p_suf"}")
+	if ((${#__p_res[@]} == 0)) && [[ ${__p_opt[dirnames]-} ]]; then
+		__promptus_compgen_arr __p_res -d -- "$__p_text"
+		__p_fileacts=1
+	elif [[ ${__p_opt[plusdirs]-} ]]; then
+		__promptus_compgen_arr __p_tmp -d -- "$__p_text"
+		__p_res+=("${__p_tmp[@]}")
+	fi
+	((__p_fileacts)) && __p_opt[filenames]=1
+
+	local __p_flags=${!__p_opt[*]}
+	__p_flags=${__p_flags// /,}
+	local IFS=$'\x1f'
+	__promptus_send pcomp "${__p_flags:--}" "${__p_res[*]}"
+}
+
+# parses `complete -p` output into the __p_* variables of __promptus_pcomp
+__promptus_parse_spec() {
+	local -a __s
+	eval "__s=($1)" 2>/dev/null || return 1
+	__p_acts=() __p_func= __p_ccmd= __p_filt= __p_pre= __p_suf= __p_fileacts=0
+	__p_opt=()
+	local i=1 o
+	while ((i < ${#__s[@]})); do
+		o=${__s[i]}
+		case $o in
+		-o) __p_opt[${__s[i + 1]}]=1 ;;
+		-A)
+			__p_acts+=(-A "${__s[i + 1]}")
+			[[ ${__s[i + 1]} == file || ${__s[i + 1]} == directory ]] && __p_fileacts=1
+			;;
+		-G) __p_acts+=(-G "${__s[i + 1]}") __p_fileacts=1 ;;
+		-W) __p_acts+=(-W "${__s[i + 1]}") ;;
+		-F) __p_func=${__s[i + 1]} ;;
+		-C) __p_ccmd=${__s[i + 1]} ;;
+		-X) __p_filt=${__s[i + 1]} ;;
+		-P) __p_pre=${__s[i + 1]} ;;
+		-S) __p_suf=${__s[i + 1]} ;;
+		-[DEI]) ((i++)); continue ;;
+		-[abcdefgjksuv])
+			__p_acts+=("$o")
+			[[ $o == -f || $o == -d ]] && __p_fileacts=1
+			((i++))
+			continue
+			;;
+		*) break ;;
+		esac
+		((i += 2))
+	done
+}
+
+# compopt replacement while a completion function runs: -o/+o without names
+# change the options of the current completion
+__promptus_compopt() {
+	local -a __on=() __off=()
+	local i=1
+	while ((i <= $#)); do
+		case ${!i} in
+		-o) ((i++)); __on+=("${!i}") ;;
+		+o) ((i++)); __off+=("${!i}") ;;
+		*) builtin compopt "$@"; return ;;
+		esac
+		((i++))
+	done
+	local o
+	for o in "${__on[@]}"; do __p_opt[$o]=1; done
+	for o in "${__off[@]}"; do unset "__p_opt[$o]"; done
+}
+
 __promptus_edit() { # key lastarg
 	local st=$?
 	((__promptus_disabled)) && return
@@ -95,6 +245,7 @@ __promptus_edit() { # key lastarg
 			__promptus_compgen out -v
 			__promptus_send vars "" "$out"
 			;;
+		pcomp) __promptus_pcomp "$body" $arg ;;
 		esac
 	done
 	__promptus_disable
@@ -159,3 +310,17 @@ __promptus_init() {
 }
 
 __promptus_init
+
+# bash-completion, unless already loaded. At top level: sourced inside a
+# function, its declarations would become local.
+if [[ $- == *i* && -z ${BASH_COMPLETION_VERSINFO-} && ${PROMPTUS_BASH_COMPLETION-1} == 1 ]] && [[ ${__promptus_pid-} ]]; then
+	__promptus_dirs=${XDG_DATA_DIRS:-/usr/local/share:/usr/share}:
+	while [[ $__promptus_dirs ]]; do
+		if [[ -r ${__promptus_dirs%%:*}/bash-completion/bash_completion ]]; then
+			. "${__promptus_dirs%%:*}/bash-completion/bash_completion"
+			break
+		fi
+		__promptus_dirs=${__promptus_dirs#*:}
+	done
+	unset __promptus_dirs
+fi

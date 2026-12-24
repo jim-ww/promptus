@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"promptus/internal/complete"
 	"promptus/internal/editor"
 	"promptus/internal/glue"
 	"promptus/internal/history"
@@ -57,6 +58,7 @@ type session struct {
 	loaded   bool // histories read
 	cwd      string
 	prompt   string
+	breaks   string
 	cmds     commandSet
 	vars     []string
 	pending  *history.Entry // accepted line, waiting for its exit status
@@ -91,6 +93,8 @@ func runEditor() error {
 			s.cwd = m.Body
 		case "path":
 			s.cmds.setPath(m.Body)
+		case "wordbreaks":
+			s.breaks = m.Body
 		case "prompt":
 			s.prompt = m.Body
 		case "edit":
@@ -134,6 +138,9 @@ func (s *session) edit(m proto.Msg) error {
 		Commands:  s.cmds.all,
 		Vars:      s.loadVars,
 		AutoCD:    s.cmds.autocd,
+
+		WordBreaks:   s.breaks,
+		Programmable: s.programmable,
 	}
 	line, ok, ps0, err := s.ed.Edit(sh, s.prompt, m.Body, point, key)
 	if err != nil {
@@ -167,6 +174,36 @@ func (s *session) request(kind string, f func(proto.Msg)) error {
 		f(m)
 	}
 	return nil
+}
+
+// programmable asks bash to run the completion spec for the request.
+func (s *session) programmable(r complete.Request) (complete.Result, error) {
+	fields := append([]string{r.Cmd, r.Text, r.Prev, r.Line}, r.Words...)
+	s.conn.Send("pcomp", strings.Join(fields, "\x1f"), strconv.Itoa(r.Point), strconv.Itoa(r.CWord))
+	if err := s.conn.Flush(); err != nil {
+		return complete.Result{}, err
+	}
+	m, err := s.conn.Read()
+	if err != nil || m.Kind != "pcomp" {
+		return complete.Result{}, err
+	}
+	flags := ""
+	if len(m.Args) > 0 {
+		flags = m.Args[0]
+	}
+	if flags == "nospec" {
+		return complete.Result{}, nil
+	}
+	res := complete.Result{Found: true, Opts: map[string]bool{}}
+	for _, f := range strings.Split(flags, ",") {
+		if f != "" && f != "-" {
+			res.Opts[f] = true
+		}
+	}
+	if m.Body != "" {
+		res.Matches = strings.Split(m.Body, "\x1f")
+	}
+	return res, nil
 }
 
 func (s *session) loadVars() []string {
