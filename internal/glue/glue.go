@@ -2,7 +2,10 @@
 package glue
 
 import (
+	"bytes"
 	_ "embed"
+	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -16,24 +19,56 @@ const (
 	seqAccept = `\C-x\C-_a` // accept-line
 )
 
-// Bash returns the glue script for the editor binary at exe.
-func Bash(exe string) string {
-	s := strings.ReplaceAll(script, "@EXE@", shQuote(exe))
-	return strings.ReplaceAll(s, "@BINDS@", binds())
+// Bash returns the glue script for the editor binary at exe. The key
+// bindings are read by readline from keysFile (see WriteKeys).
+func Bash(exe, keysFile string) string {
+	r := strings.NewReplacer(
+		"@EXE@", shQuote(exe),
+		"@KEYS_FILE@", shQuote(keysFile),
+		"@KEYS@", keyList(),
+	)
+	return r.Replace(script)
 }
 
-// binds makes every printable key start the editor: insert the key itself
+// WriteKeys writes the inputrc with the key bindings to a file under dir,
+// unless it already has the same content, and returns its path. One
+// `bind -f` is much cheaper than a `bind` call per key (0.3 ms vs 2 ms).
+func WriteKeys(dir string) (string, error) {
+	path := filepath.Join(dir, "keys.inputrc")
+	want := []byte(inputrc())
+	if got, err := os.ReadFile(path); err == nil && bytes.Equal(got, want) {
+		return path, nil
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, want, 0o600); err != nil {
+		return "", err
+	}
+	return path, os.Rename(tmp, path)
+}
+
+// inputrc makes every printable key start the editor: insert the key itself
 // (quoted-insert, so the macro does not recurse), run the editor widget,
 // then accept the line it returns.
-func binds() string {
-	var b, keys strings.Builder
+func inputrc() string {
+	var b strings.Builder
+	b.WriteString(`"` + seqQuote + `": quoted-insert` + "\n")
+	b.WriteString(`"` + seqAccept + `": accept-line` + "\n")
 	for c := byte(0x20); c < 0x7f; c++ {
 		k := rlEscape(c)
-		macro := seqQuote + k + seqEdit + seqAccept
-		b.WriteString("\tbind " + shQuote(`"`+k+`": "`+macro+`"`) + "\n")
-		keys.WriteString(" " + shQuote(k))
+		b.WriteString(`"` + k + `": "` + seqQuote + k + seqEdit + seqAccept + `"` + "\n")
 	}
-	b.WriteString("\t__promptus_keys=(" + keys.String() + " )")
+	return b.String()
+}
+
+// keyList is the bash array of bound keys, for rebinding on fallback.
+func keyList() string {
+	var b strings.Builder
+	for c := byte(0x20); c < 0x7f; c++ {
+		b.WriteString(" " + shQuote(rlEscape(c)))
+	}
 	return b.String()
 }
 

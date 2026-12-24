@@ -27,7 +27,11 @@ func main() {
 		if err != nil {
 			fatal(err)
 		}
-		fmt.Print(glue.Bash(exe))
+		keys, err := glue.WriteKeys(runtimeDir())
+		if err != nil {
+			fatal(err)
+		}
+		fmt.Print(glue.Bash(exe, keys))
 	case "editor":
 		if err := runEditor(); err != nil {
 			fatal(err)
@@ -65,6 +69,19 @@ func runEditor() error {
 		}
 		return strings.Split(m.Body, "\n"), nil
 	}
+	// shell command names are requested on the first edit, not at startup
+	loadCommands := func() {
+		if cmds.shell != nil {
+			return
+		}
+		conn.Send("commands", "")
+		if conn.Flush() != nil {
+			return
+		}
+		if m, err := conn.Read(); err == nil && m.Kind == "commands" {
+			cmds.setShell(strings.Split(m.Body, "\n"))
+		}
+	}
 	ed := editor.New(t, complete, cmds.has)
 	var prompt string
 
@@ -80,10 +97,9 @@ func runEditor() error {
 			}
 		case "prompt":
 			prompt = m.Body
-		case "commands":
-			cmds.setShell(strings.Split(m.Body, "\n"))
 		case "edit":
 			point, _ := strconv.Atoi(first(m.Args))
+			loadCommands()
 			line, ok, ps0, err := ed.Edit(prompt, m.Body, point)
 			if err != nil {
 				log.Print(err)
@@ -133,6 +149,16 @@ func (c *commandSet) has(name string) bool {
 		return err == nil && !st.IsDir() && st.Mode()&0o111 != 0
 	}
 	return c.shell[name] || c.path[name]
+}
+
+func runtimeDir() string {
+	if d := os.Getenv("XDG_RUNTIME_DIR"); d != "" {
+		return filepath.Join(d, "promptus")
+	}
+	if d, err := os.UserCacheDir(); err == nil {
+		return filepath.Join(d, "promptus")
+	}
+	return filepath.Join(os.TempDir(), fmt.Sprintf("promptus-%d", os.Getuid()))
 }
 
 func first(s []string) string {

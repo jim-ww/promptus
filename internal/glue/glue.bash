@@ -64,6 +64,7 @@ __promptus_edit() {
 			return
 			;;
 		complete) __promptus_complete "$body" "$arg" ;;
+		commands) __promptus_send commands "" "$(compgen -b; compgen -k; compgen -a; compgen -A function)" ;;
 		esac
 	done
 	__promptus_disable
@@ -117,18 +118,13 @@ __promptus_init() {
 	# after which their numbers may be reused
 	exec {__promptus_in}<&"${__PROMPTUS[0]}" {__promptus_out}>&"${__PROMPTUS[1]}"
 
-	local cmds
-	cmds=$(compgen -b; compgen -k; compgen -a; compgen -A function)
-	__promptus_send commands "" "$cmds"
-
 	__promptus_disabled=0
 	PROMPT_COMMAND=(${PROMPT_COMMAND[@]+"${PROMPT_COMMAND[@]}"} __promptus_precmd)
 	PS0='${__promptus_ps0}'$PS0
 
-	bind '"\C-x\C-_q": quoted-insert'
+	__promptus_keys=(@KEYS@)
 	bind -x '"\C-x\C-_e": __promptus_edit "$_"'
-	bind '"\C-x\C-_a": accept-line'
-@BINDS@
+	bind -f @KEYS_FILE@
 }
 
 __promptus_init
