@@ -120,7 +120,7 @@ type Result struct {
 	Text  string
 	Pos   []int
 	Score int
-	index int
+	Index int // position in the texts given to the index
 }
 
 // Filter matches texts (given newest first) against query and returns them
@@ -173,7 +173,7 @@ func (ix *Index) Filter(query string) []Result {
 		if len(qs) > 1 {
 			sort.Ints(pos)
 		}
-		out = append(out, Result{Text: ix.texts[i], Pos: pos, Score: score, index: i})
+		out = append(out, Result{Text: ix.texts[i], Pos: pos, Score: score, Index: i})
 	}
 	if narrowing {
 		for _, i := range candidates {
@@ -187,13 +187,13 @@ func (ix *Index) Filter(query string) []Result {
 	ix.lastQuery = query
 	ix.last = ix.last[:0:0]
 	for _, r := range out {
-		ix.last = append(ix.last, r.index)
+		ix.last = append(ix.last, r.Index)
 	}
 	sort.SliceStable(out, func(a, b int) bool {
 		if out[a].Score != out[b].Score {
 			return out[a].Score > out[b].Score
 		}
-		return out[a].index < out[b].index
+		return out[a].Index < out[b].Index
 	})
 	return out
 }

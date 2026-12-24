@@ -269,6 +269,17 @@ func (h *History) Search(query string) []string {
 	return out
 }
 
+// Entries returns all entries, newest first.
+func (h *History) Entries() []Entry {
+	out := make([]Entry, 0, len(h.index))
+	for i := len(h.entries) - 1; i >= 0; i-- {
+		if h.entries[i].Cmd != "" {
+			out = append(out, h.entries[i])
+		}
+	}
+	return out
+}
+
 // pathsExist checks the arguments that look like paths.
 func pathsExist(cmd, cwd string) bool {
 	if strings.ContainsAny(cmd, "\n'\"$`") {

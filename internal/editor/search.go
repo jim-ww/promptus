@@ -3,8 +3,10 @@ package editor
 import (
 	"strconv"
 	"strings"
+	"time"
 
 	"promptus/internal/fuzzy"
+	"promptus/internal/history"
 )
 
 // search is the fuzzy history search (Ctrl-R): a query line and the matching
@@ -14,19 +16,26 @@ type search struct {
 	orig    []rune // buffer before the search
 	origPos int
 	index   *fuzzy.Index
+	entries []history.Entry // newest first, as indexed
 	results []fuzzy.Result
 	sel     int
 	scroll  int
 }
 
-const searchLabel = "history: "
+const searchLabel = "history ❯ "
 
 func (e *Editor) startSearch() {
+	entries := e.hist.Entries()
+	texts := make([]string, len(entries))
+	for i, en := range entries {
+		texts[i] = en.Cmd
+	}
 	s := &search{
 		query:   append([]rune{}, e.buf...),
 		orig:    append([]rune{}, e.buf...),
 		origPos: e.pos,
-		index:   fuzzy.NewIndex(e.hist.Search("")),
+		index:   fuzzy.NewIndex(texts),
+		entries: entries,
 	}
 	e.search = s
 	e.menu = nil
@@ -99,9 +108,10 @@ func (e *Editor) searchKey(k Key) {
 // cursor column on the query line.
 func (s *search) lines(cols, maxRows int, th *Theme) ([]string, int) {
 	q := string(s.query)
-	count := strconv.Itoa(len(s.results))
-	out := []string{th[stDim] + searchLabel + th[stPlain] + q + "  " + th[stDim] + count + th[stPlain]}
-	cursor := stringWidth(searchLabel) + stringWidth(q)
+	count := strconv.Itoa(len(s.results)) + "/" + strconv.Itoa(len(s.entries))
+	out := []string{"  " + th[stDim] + "history " + th[stAccent] + "❯ " + th[stPlain] + q +
+		"  " + th[stDim] + count + th[stPlain]}
+	cursor := 2 + stringWidth(searchLabel) + stringWidth(q)
 
 	visible := max(min(len(s.results), maxRows-1, 10), 0)
 	if s.sel < s.scroll {
@@ -109,15 +119,17 @@ func (s *search) lines(cols, maxRows int, th *Theme) ([]string, int) {
 	} else if s.sel >= s.scroll+visible {
 		s.scroll = s.sel - visible + 1
 	}
+	now := time.Now().Unix()
 	for i := s.scroll; i < s.scroll+visible && i < len(s.results); i++ {
-		out = append(out, resultLine(s.results[i], cols, i == s.sel, th))
+		r := s.results[i]
+		out = append(out, resultLine(r, age(now, s.entries[r.Index].Time), cols, i == s.sel, th))
 	}
 	return out, cursor
 }
 
-// resultLine shows an entry on one row, matched characters emphasized and
-// newlines as ↵.
-func resultLine(r fuzzy.Result, cols int, selected bool, th *Theme) string {
+// resultLine shows an entry on one row: a marker on the selected one, matched
+// characters emphasized, newlines as ↵, its age at the right.
+func resultLine(r fuzzy.Result, age string, cols int, selected bool, th *Theme) string {
 	matched := map[int]bool{}
 	for _, p := range r.Pos {
 		matched[p] = true
@@ -125,30 +137,65 @@ func resultLine(r fuzzy.Result, cols int, selected bool, th *Theme) string {
 	var b strings.Builder
 	base := th[stPlain]
 	if selected {
-		base = th[stSelected]
-		b.WriteString(base + "> ")
+		base = th[stBold]
+		b.WriteString(th[stAccent] + "▌ " + base)
 	} else {
 		b.WriteString("  ")
 	}
-	w := 2
-	for i, c := range []rune(r.Text) {
-		if c == '\n' {
-			c = '↵'
-		} else if c < 0x20 {
-			c = ' '
+	room := cols - 2 - 1
+	if age != "" {
+		room -= len(age) + 2
+	}
+	w := 0
+	text := []rune(strings.TrimRight(r.Text, " \t\n"))
+	for i, c := range text {
+		shown := string(c)
+		style := base
+		switch {
+		case c == '\n':
+			shown, style = "↵", th[stDim]
+		case c < 0x20:
+			shown = " "
+		case matched[i]:
+			style = th[stMatch]
 		}
-		cw := runeWidth(c)
-		if w+cw > cols-1 {
-			b.WriteString("…")
+		cw := stringWidth(shown)
+		if w+cw > room-1 && i < len(text)-1 {
+			b.WriteString(th[stDim] + "…" + base)
+			w++
 			break
 		}
-		if matched[i] {
-			b.WriteString(th[stMatch] + string(c) + base)
+		if style != base {
+			b.WriteString(style + shown + base)
 		} else {
-			b.WriteRune(c)
+			b.WriteString(shown)
 		}
 		w += cw
 	}
-	b.WriteString("\x1b[0m")
+	if age != "" {
+		b.WriteString(strings.Repeat(" ", max(room-w, 0)+2) + th[stDim] + age)
+	}
+	b.WriteString(th[stPlain])
 	return b.String()
+}
+
+// age is a short relative time: 42s, 5m, 3h, 2d, 6w, 1y; empty if unknown.
+func age(now, t int64) string {
+	if t <= 0 {
+		return ""
+	}
+	d := now - t
+	switch {
+	case d < 60:
+		return strconv.FormatInt(max(d, 0), 10) + "s"
+	case d < 3600:
+		return strconv.FormatInt(d/60, 10) + "m"
+	case d < 86400:
+		return strconv.FormatInt(d/3600, 10) + "h"
+	case d < 14*86400:
+		return strconv.FormatInt(d/86400, 10) + "d"
+	case d < 365*86400:
+		return strconv.FormatInt(d/(7*86400), 10) + "w"
+	}
+	return strconv.FormatInt(d/(365*86400), 10) + "y"
 }

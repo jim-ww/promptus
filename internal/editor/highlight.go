@@ -22,7 +22,9 @@ const (
 	stSelected
 	stDir
 	stDim
-	stMatch // fuzzy search match
+	stMatch  // fuzzy search match
+	stAccent // search marker and prompt
+	stBold   // selected search entry
 	stCount
 )
 
@@ -42,6 +44,7 @@ var themeNames = map[string]style{
 	"MENU_SELECTED": stSelected,
 	"MENU_DIR":      stDir,
 	"SEARCH_MATCH":  stMatch,
+	"SEARCH_ACCENT": stAccent,
 }
 
 var defaultSGR = [stCount]string{
@@ -57,7 +60,9 @@ var defaultSGR = [stCount]string{
 	stSelected: "7",
 	stDir:      "34",
 	stDim:      "90",
-	stMatch:    "1;4",
+	stMatch:    "1;36",
+	stAccent:   "35",
+	stBold:     "1",
 }
 
 // NewTheme builds the theme from PROMPTUS_* settings: SGR parameters per
