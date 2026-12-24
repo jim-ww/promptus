@@ -21,7 +21,9 @@ type Shell struct {
 
 	Theme       Theme
 	Autosuggest bool
-	Vi          bool // bash's editing mode is vi
+	Vi          bool              // bash's editing mode is vi
+	Bindings    map[string]string // inputrc: key → readline function or "\x00"+macro
+	IgnoreCase  bool              // inputrc completion-ignore-case
 
 	// user `bind -x` widgets: key → index for RunWidget, which runs the
 	// widget in bash with READLINE_LINE/READLINE_POINT and returns them
@@ -215,91 +217,25 @@ func (e *Editor) dispatch(k Key) result {
 }
 
 // handleEmacs handles keys outside vi command mode (readline's emacs keymap;
-// vi insert mode shares most of it).
+// vi insert mode shares it), with the user's inputrc bindings applied.
 func (e *Editor) handleEmacs(k Key) result {
-	if k.Rune != 0 {
-		e.insert(k.Rune)
-		return resNone
-	}
-	switch k.Name {
-	case "enter":
-		return resAccept
-	case "C-c":
+	switch {
+	case k.Name == "C-c": // a signal in readline, not a binding
 		return resCancel
-	case "tab":
-		e.complete()
-	case "C-r":
-		e.startSearch()
-	case "up", "C-p":
-		e.historyMove(1)
-	case "down", "C-n":
-		e.historyMove(-1)
-	case "right", "C-f":
-		if !e.acceptGhost(false) {
-			e.pos = min(e.pos+1, len(e.buf))
-		}
-	case "end", "C-e":
-		if !e.acceptGhost(false) {
-			e.pos = len(e.buf)
-		}
-	case "M-f", "C-right", "M-right":
-		if !e.acceptGhost(true) {
-			e.pos = wordRight(e.buf, e.pos)
-		}
-	case "left", "C-b":
-		e.pos = max(e.pos-1, 0)
-	case "home", "C-a":
-		e.pos = 0
-	case "M-b", "C-left", "M-left":
-		e.pos = wordLeft(e.buf, e.pos)
-	case "backspace", "C-h":
-		if e.pos > 0 {
-			e.buf = append(e.buf[:e.pos-1], e.buf[e.pos:]...)
-			e.pos--
-		}
-	case "C-d":
-		if len(e.buf) == 0 {
-			return resEOF
-		}
-		if e.pos < len(e.buf) {
-			e.buf = append(e.buf[:e.pos], e.buf[e.pos+1:]...)
-		}
-	case "delete":
-		if e.pos < len(e.buf) {
-			e.buf = append(e.buf[:e.pos], e.buf[e.pos+1:]...)
-		}
-	case "C-u":
-		e.kill(0, e.pos)
-	case "C-k":
-		e.kill(e.pos, len(e.buf))
-	case "C-w":
-		i := e.pos
-		for i > 0 && unicode.IsSpace(e.buf[i-1]) {
-			i--
-		}
-		for i > 0 && !unicode.IsSpace(e.buf[i-1]) {
-			i--
-		}
-		e.kill(i, e.pos)
-	case "M-backspace":
-		e.kill(wordLeft(e.buf, e.pos), e.pos)
-	case "M-d":
-		e.kill(e.pos, wordRight(e.buf, e.pos))
-	case "C-y":
-		e.insert(e.yank...)
-	case "C-_":
-		e.undoLast()
-	case "C-t":
-		if e.pos > 0 && len(e.buf) > 1 {
-			i := min(e.pos, len(e.buf)-1)
-			e.buf[i-1], e.buf[i] = e.buf[i], e.buf[i-1]
-			e.pos = i + 1
-		}
-	case "C-l":
-		e.tty.Write([]byte("\x1b[H\x1b[2J"))
-		e.cursorRow = 0
-	case "paste-start":
-		e.paste()
+	case k.Name == "C-d" && len(e.buf) == 0:
+		return resEOF
+	}
+	name, ok := e.sh.Bindings[k.String()]
+	if !ok {
+		name, ok = defaultKeymap[k.String()]
+	}
+	switch {
+	case ok && strings.HasPrefix(name, "\x00"): // macro: its text is inserted
+		e.insert([]rune(name[1:])...)
+	case ok && actions[name] != nil:
+		return actions[name](e)
+	case k.Rune != 0:
+		e.insert(k.Rune)
 	}
 	return resNone
 }
@@ -396,10 +332,11 @@ func (e *Editor) complete() {
 	start, cands, ok := e.programmable()
 	if !ok {
 		start, cands = complete.Complete(e.buf, e.pos, complete.Source{
-			Cwd:      e.sh.Cwd,
-			Commands: e.sh.Commands,
-			Vars:     e.sh.Vars,
-			AutoCD:   e.sh.AutoCD,
+			Cwd:        e.sh.Cwd,
+			Commands:   e.sh.Commands,
+			Vars:       e.sh.Vars,
+			AutoCD:     e.sh.AutoCD,
+			IgnoreCase: e.sh.IgnoreCase,
 		})
 	}
 	switch len(cands) {

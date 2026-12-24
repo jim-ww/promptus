@@ -54,17 +54,19 @@ type session struct {
 	hist *history.History
 	ed   *editor.Editor
 
-	histfile string
-	loaded   bool // histories read
-	cwd      string
-	prompt   string
-	breaks   string
-	config   map[string]string
-	cmds     commandSet
-	vars     []string
-	pending  *history.Entry // accepted line, waiting for its exit status
+	histfile       string
+	histTimestamps bool // HISTTIMEFORMAT set: bash writes timestamps
+	loaded         bool // histories read
+	cwd            string
+	prompt         string
+	breaks         string
+	config         map[string]string
+	cmds           commandSet
+	vars           []string
+	pending        *history.Entry // accepted line, waiting for its exit status
 
-	widgetKeys map[string]int // user bind -x widgets by key
+	widgetKeys map[string]int           // user bind -x widgets by key
+	inputrc    map[bool]*editor.Inputrc // by vi mode
 }
 
 func runEditor() error {
@@ -94,6 +96,7 @@ func runEditor() error {
 			s.config = parseConfig(m.Body)
 		case "histfile":
 			s.histfile = m.Body
+			s.histTimestamps = len(m.Args) > 0 && m.Args[0] == "1"
 		case "widgets":
 			s.widgetKeys = parseWidgets(m.Body)
 		case "cwd":
@@ -129,7 +132,7 @@ func (s *session) edit(m proto.Msg) error {
 
 	s.flushPending(status)
 	if !s.loaded {
-		s.hist.LoadBash(s.histfile) // older than the store's entries
+		s.hist.LoadBash(s.histfile, s.histTimestamps) // older than the store's entries
 	}
 	s.hist.Refresh()
 	if !s.loaded {
@@ -147,6 +150,15 @@ func (s *session) edit(m proto.Msg) error {
 	}
 	s.vars = nil
 
+	rc := s.inputrc[vi]
+	if rc == nil {
+		if s.inputrc == nil {
+			s.inputrc = map[bool]*editor.Inputrc{}
+		}
+		r := editor.LoadInputrc(vi)
+		rc = &r
+		s.inputrc[vi] = rc
+	}
 	sh := editor.Shell{
 		Cwd:       s.cwd,
 		IsCommand: s.isCommand,
@@ -160,6 +172,8 @@ func (s *session) edit(m proto.Msg) error {
 		Theme:       editor.NewTheme(s.config),
 		Autosuggest: s.config["AUTOSUGGEST"] != "0",
 		Vi:          vi,
+		Bindings:    rc.Bindings,
+		IgnoreCase:  rc.IgnoreCase,
 
 		WordBreaks:   s.breaks,
 		Programmable: s.programmable,

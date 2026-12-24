@@ -1,6 +1,7 @@
 package history
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -69,18 +70,30 @@ func TestSuggest(t *testing.T) {
 }
 
 func TestLoadBash(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "bash_history")
-	os.WriteFile(path, []byte("old plain\n#1700000000\nfor i in 1; do\necho $i\ndone\n#1700000100 extra=meta\nls\n"), 0o600)
-	h := New(filepath.Join(t.TempDir(), "history"))
-	h.LoadBash(path)
-	got := h.Search("")
-	want := []string{"ls", "for i in 1; do\necho $i\ndone", "old plain"}
-	if len(got) != len(want) {
-		t.Fatalf("got %q", got)
+	tests := []struct {
+		file       string
+		timestamps bool // HISTTIMEFORMAT set
+		want       []string
+	}{
+		// starts with a timestamp, bash writes timestamps: multi-line entries
+		{"#1700000000\nfor i in 1; do\necho $i\ndone\n#1700000100 extra=meta\nls\n", true,
+			[]string{"ls", "for i in 1; do\necho $i\ndone"}},
+		// same file without HISTTIMEFORMAT: one entry per line
+		{"#1700000000\nfor i in 1; do\necho $i\ndone\n#1700000100\nls\n", false,
+			[]string{"ls", "done", "echo $i", "for i in 1; do"}},
+		// timestamps only later in the file: one entry per line
+		{"old plain\n#1700000000\nfor x\ndone\n", true,
+			[]string{"done", "for x", "old plain"}},
+		// blank lines skipped
+		{"a\n\nb\n", false, []string{"b", "a"}},
 	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Errorf("entry %d = %q, want %q", i, got[i], want[i])
+	for _, tt := range tests {
+		path := filepath.Join(t.TempDir(), "bash_history")
+		os.WriteFile(path, []byte(tt.file), 0o600)
+		h := New(filepath.Join(t.TempDir(), "history"))
+		h.LoadBash(path, tt.timestamps)
+		if got := h.Search(""); fmt.Sprint(got) != fmt.Sprint(tt.want) {
+			t.Errorf("%q (timestamps %v):\n got  %q\n want %q", tt.file, tt.timestamps, got, tt.want)
 		}
 	}
 }

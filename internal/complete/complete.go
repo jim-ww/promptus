@@ -18,10 +18,11 @@ type Candidate struct {
 
 // Source provides shell state.
 type Source struct {
-	Cwd      string
-	Commands func() []string // builtins, keywords, aliases, functions, PATH
-	Vars     func() []string
-	AutoCD   bool
+	Cwd        string
+	Commands   func() []string // builtins, keywords, aliases, functions, PATH
+	Vars       func() []string
+	AutoCD     bool
+	IgnoreCase bool // readline completion-ignore-case
 }
 
 // Complete returns the candidates for the word ending at pos and the index
@@ -37,14 +38,14 @@ func Complete(line []rune, pos int, src Source) (start int, cands []Candidate) {
 	case cmdPos && !strings.ContainsAny(word, "/") && !strings.HasPrefix(word, "~"):
 		cands = commands(word, src)
 		if src.AutoCD {
-			cands = append(cands, files(word, src.Cwd, true)...)
+			cands = append(cands, files(word, src.Cwd, true, src.IgnoreCase)...)
 		}
 	case cmdPos:
-		cands = filter(files(word, src.Cwd, false), func(c Candidate) bool { return c.Dir || isExec(src.Cwd, c) })
+		cands = filter(files(word, src.Cwd, false, src.IgnoreCase), func(c Candidate) bool { return c.Dir || isExec(src.Cwd, c) })
 	case cmd == "cd" || cmd == "pushd" || cmd == "rmdir":
-		cands = files(word, src.Cwd, true)
+		cands = files(word, src.Cwd, true, src.IgnoreCase)
 	default:
-		cands = files(word, src.Cwd, false)
+		cands = files(word, src.Cwd, false, src.IgnoreCase)
 	}
 	return start, cands
 }
@@ -118,8 +119,12 @@ func context(line []rune, start int) (cmdPos bool, cmd string) {
 func commands(word string, src Source) []Candidate {
 	seen := map[string]bool{}
 	var out []Candidate
+	match := strings.HasPrefix
+	if src.IgnoreCase {
+		match = func(s, p string) bool { return strings.HasPrefix(strings.ToLower(s), strings.ToLower(p)) }
+	}
 	for _, c := range src.Commands() {
-		if c != "" && strings.HasPrefix(c, word) && !seen[c] {
+		if c != "" && match(c, word) && !seen[c] {
 			seen[c] = true
 			out = append(out, Candidate{Insert: quote(c) + " ", Display: c})
 		}
@@ -149,7 +154,7 @@ func vars(word string, src Source) []Candidate {
 }
 
 // files completes word as a path relative to cwd.
-func files(word, cwd string, dirsOnly bool) []Candidate {
+func files(word, cwd string, dirsOnly, ignoreCase bool) []Candidate {
 	dirPart, base := "", word
 	if i := strings.LastIndexByte(word, '/'); i >= 0 {
 		dirPart, base = word[:i+1], word[i+1:]
@@ -196,8 +201,8 @@ func files(word, cwd string, dirsOnly bool) []Candidate {
 		}
 		return out
 	}
-	out := match(false)
-	if len(out) == 0 {
+	out := match(ignoreCase)
+	if len(out) == 0 && !ignoreCase {
 		out = match(true)
 	}
 	sortCands(out)

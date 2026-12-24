@@ -39,37 +39,46 @@ func New(path string) *History {
 	return &History{path: path, index: map[string]int{}, storeCmds: map[string]bool{}}
 }
 
-// LoadBash imports bash's history file. Its entries are older than the store's.
-func (h *History) LoadBash(path string) {
+// LoadBash imports bash's history file; its entries are older than the
+// store's. Follows readline's read_history (histfile.c): "#<digits>" lines are
+// timestamps; when the file starts with one and bash writes timestamps
+// (HISTTIMEFORMAT set), a line not preceded by a timestamp continues the
+// previous entry. Otherwise every line is an entry and blank lines are skipped.
+func (h *History) LoadBash(path string, writeTimestamps bool) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return
 	}
+	isTS := func(l string) bool { return len(l) > 1 && l[0] == '#' && l[1] >= '0' && l[1] <= '9' }
+	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	multiline := len(lines) > 0 && isTS(lines[0]) && writeTimestamps
+	var out []Entry
 	var ts int64
-	var cur []string
-	flush := func() {
-		if len(cur) > 0 {
-			h.add(Entry{Cmd: strings.Join(cur, "\n"), Time: ts, Status: -1})
-			cur = nil
-		}
-	}
-	for _, line := range strings.Split(string(data), "\n") {
-		// "#<digits>" lines are timestamps and also delimit multi-line entries
-		if len(line) > 1 && line[0] == '#' && line[1] >= '0' && line[1] <= '9' {
-			flush()
+	haveTS := false
+	for _, line := range lines {
+		line = strings.TrimSuffix(line, "\r")
+		if isTS(line) {
 			ts, _ = strconv.ParseInt(strings.Fields(line[1:])[0], 10, 64)
+			haveTS = true
 			continue
 		}
-		if line == "" {
+		if line == "" && !multiline {
 			continue
 		}
-		if ts == 0 {
-			h.add(Entry{Cmd: line, Status: -1})
-		} else {
-			cur = append(cur, line)
+		if !haveTS && multiline && len(out) > 0 {
+			out[len(out)-1].Cmd += "\n" + line
+			continue
 		}
+		e := Entry{Cmd: line, Status: -1}
+		if haveTS {
+			e.Time = ts
+		}
+		out = append(out, e)
+		haveTS = false
 	}
-	flush()
+	for _, e := range out {
+		h.add(e)
+	}
 }
 
 // Refresh reads entries appended to the store since the last call, including

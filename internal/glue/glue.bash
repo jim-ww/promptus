@@ -346,7 +346,7 @@ __promptus_init() {
 	# after which their numbers may be reused
 	exec {__promptus_in}<&"${__PROMPTUS[0]}" {__promptus_out}>&"${__PROMPTUS[1]}"
 
-	__promptus_send histfile "" "${HISTFILE-}"
+	__promptus_send histfile "${HISTTIMEFORMAT+1}" "${HISTFILE-}"
 	__promptus_join $'\n' "${__promptus_widget_keys[@]}"
 	__promptus_send widgets "" "$__promptus_joined"
 
