@@ -372,6 +372,25 @@ func (h *History) Older(query string, from int) (cmd string, pos int, ok bool) {
 	return "", 0, false
 }
 
+// Newer is Older towards the newest entries: the oldest entry containing
+// query that is newer than position from.
+func (h *History) Newer(query string, from int) (cmd string, pos int, ok bool) {
+	for i := max(from+1, 0); i < len(h.entries); i++ {
+		if e := &h.entries[i]; e.Cmd != "" && e.Cmd != query && strings.Contains(e.Cmd, query) {
+			return e.Cmd, i, true
+		}
+	}
+	return "", 0, false
+}
+
+// At returns the entry at a position from Older or Newer.
+func (h *History) At(pos int) (string, bool) {
+	if pos < 0 || pos >= len(h.entries) || h.entries[pos].Cmd == "" {
+		return "", false
+	}
+	return h.entries[pos].Cmd, true
+}
+
 // Search returns history entries containing query, newest first.
 func (h *History) Search(query string) []string {
 	var out []string

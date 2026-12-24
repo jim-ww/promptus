@@ -63,6 +63,71 @@ func Complete(line []rune, pos int, src Source) (start int, cands []Candidate) {
 	return start, cands
 }
 
+// Forced completes the word ending at pos with one completer, as readline's
+// complete-filename, complete-command, complete-variable, complete-username
+// and complete-hostname do: kind is "file", "command", "variable", "user" or
+// "host". "glob" completes the word as a pattern with * appended
+// (glob-complete-word), "glob-expand" without (glob-expand-word).
+func Forced(line []rune, pos int, src Source, kind string) (start int, cands []Candidate) {
+	start = wordStart(line, pos)
+	word := unquote(string(line[start:pos]))
+	switch kind {
+	case "file":
+		cands = files(word, src.Cwd, false, src.IgnoreCase)
+	case "command":
+		cands = commands(word, src)
+	case "variable":
+		cands = vars(word, src)
+	case "user":
+		if src.Compgen != nil {
+			name, tilde := strings.CutPrefix(word, "~")
+			for _, u := range src.Compgen("-u", name) {
+				c := Candidate{Insert: quote(u) + " ", Display: u}
+				if tilde {
+					c = Candidate{Insert: "~" + quote(u) + "/", Display: "~" + u, Dir: true}
+				}
+				cands = append(cands, c)
+			}
+			sortCands(cands)
+		}
+	case "host":
+		if src.Compgen != nil {
+			at := strings.LastIndexByte(word, '@')
+			hosts(word, at, src, &cands)
+		}
+	case "glob", "glob-expand":
+		if src.Compgen != nil {
+			pattern := word
+			if kind == "glob" {
+				pattern += "*"
+			}
+			for _, m := range src.Compgen("-G", pattern) {
+				c := Candidate{Insert: quote(m) + " ", Display: m}
+				if isDir(m, src.Cwd) {
+					c = Candidate{Insert: quote(m) + "/", Display: m + "/", Dir: true}
+				}
+				cands = append(cands, c)
+			}
+		}
+	}
+	return start, cands
+}
+
+// Words completes the word ending at pos from words (dynamic-complete-history).
+func Words(line []rune, pos int, words []string) (start int, cands []Candidate) {
+	start = wordStart(line, pos)
+	word := string(line[start:pos])
+	seen := map[string]bool{}
+	for _, w := range words {
+		if strings.HasPrefix(w, word) && w != word && !seen[w] {
+			seen[w] = true
+			cands = append(cands, Candidate{Insert: w + " ", Display: w})
+		}
+	}
+	sortCands(cands)
+	return start, cands
+}
+
 // CommonPrefix of the candidates' insert texts, without the trailing space.
 func CommonPrefix(cands []Candidate) string {
 	if len(cands) == 0 {
@@ -161,13 +226,16 @@ func vars(word string, src Source) []Candidate {
 		return nil
 	}
 	brace := strings.HasPrefix(word, "${")
+	dollar := strings.HasPrefix(word, "$")
 	name := strings.TrimPrefix(strings.TrimPrefix(word, "$"), "{")
 	var out []Candidate
 	for _, v := range src.Vars() {
 		if strings.HasPrefix(v, name) {
-			ins := "$" + v
+			ins := v // variable_completion_function keeps what was typed
 			if brace {
 				ins = "${" + v + "}"
+			} else if dollar {
+				ins = "$" + v
 			}
 			out = append(out, Candidate{Insert: ins, Display: v})
 		}
@@ -259,6 +327,18 @@ func sortCands(c []Candidate) {
 		}
 		return c[i].Display < c[j].Display
 	})
+}
+
+// HomeOf is the home directory of a user, or the current one for "".
+func HomeOf(name string) string {
+	if name == "" {
+		home, _ := os.UserHomeDir()
+		return home
+	}
+	if u, err := user.Lookup(name); err == nil {
+		return u.HomeDir
+	}
+	return ""
 }
 
 // expandHome expands a leading ~ or ~user.

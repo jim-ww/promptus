@@ -9,6 +9,7 @@ type action func(e *Editor) result
 var actions map[string]action
 
 func init() {
+	defer addReadlineActions()
 	actions = map[string]action{
 		"accept-line":       func(e *Editor) result { return resAccept },
 		"abort":             func(e *Editor) result { return resCancel },
@@ -40,8 +41,12 @@ func init() {
 		},
 		"backward-kill-word": func(e *Editor) result { e.kill(wordLeft(e.buf, e.pos), e.pos); return resNone },
 		"kill-word":          func(e *Editor) result { e.kill(e.pos, wordRight(e.buf, e.pos)); return resNone },
-		"yank":               func(e *Editor) result { e.insert(e.yank...); return resNone },
-		"undo":               func(e *Editor) result { e.undoLast(); return resNone },
+		"yank": func(e *Editor) result {
+			e.insert(e.yank...)
+			e.yanked = append([]rune{}, e.yank...)
+			return resNone
+		},
+		"undo": func(e *Editor) result { e.undoLast(); return resNone },
 		"transpose-chars": func(e *Editor) result {
 			if e.pos > 0 && len(e.buf) > 1 {
 				i := min(e.pos, len(e.buf)-1)

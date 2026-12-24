@@ -35,6 +35,8 @@ type Shell struct {
 	// EditCommand edits text in bash's $VISUAL/$EDITOR (vi or emacs by
 	// default); false if the editor failed
 	EditCommand func(text string, vi bool) (string, bool)
+	// HistExpand performs bash's history expansion on a line (history -p)
+	HistExpand func(line string) (string, bool)
 
 	// programmable completion (bash `complete` specs), run in bash
 	WordBreaks   string
@@ -67,9 +69,35 @@ type Editor struct {
 	selfInsert bool // the current key inserted itself
 	macroDepth int
 
+	// readline state
+	Next       string // operate-and-get-next: the line the next edit starts with
+	origLine   []rune // the line when editing started (revert-line)
+	origPos    int
+	mark       int
+	killRing   [][]rune // newest first
+	yanked     []rune   // text of the last yank, for yank-pop
+	thisKill   bool     // the current command killed text
+	lastKill   bool     // the previous one did: kills accumulate
+	thisFn     string   // readline function of the current command
+	lastFn     string
+	pending    func(Key) result // a function reading the next key (quoted-insert, ...)
+	arg        int              // numeric argument
+	argSet     bool
+	argNeg     bool
+	argDigits  bool
+	argWasSet  bool // the current command got a numeric argument
+	count      int  // the current command's numeric argument, 1 without
+	lastArg    struct{ from, start, end, n int }
+	overwrite  bool
+	recording  bool // keyboard macro
+	recorded   []Key
+	kbdMacro   []Key
+	keyseqDone []string // keys of the binding that ran last
+
 	// history search (Up/Down)
 	histQuery   []rune
 	histMatches []string
+	prevHistIdx int // histIdx before the current key
 	histScan    int // position in history of the last match; 0: no older ones, -1: none yet
 	histIdx     int
 }
@@ -124,6 +152,11 @@ func (e *Editor) Edit(sh Shell, prompt, line string, point int, key string) (str
 	e.undo = e.undo[:0]
 	e.inserted = false
 	e.keyseq = nil
+	e.Next = ""
+	e.origLine, e.origPos = append([]rune{}, e.buf...), e.pos
+	e.mark = -1
+	e.pending = nil
+	e.arg, e.argSet, e.argNeg, e.argDigits = 0, false, false, false
 	e.prefixes = map[string]bool{}
 	for _, m := range []map[string]string{defaultKeymap, sh.Bindings} {
 		for seq := range m {
@@ -187,8 +220,9 @@ func (e *Editor) done(r result) (string, Outcome, string, error) {
 // handle processes a key, recording an undo step when it changes the buffer.
 func (e *Editor) handle(k Key) result {
 	before := snapshot{append([]rune{}, e.buf...), e.pos}
-	e.selfInsert = false
+	e.selfInsert, e.thisKill, e.thisFn = false, false, ""
 	r := e.dispatch(k)
+	e.lastKill, e.lastFn = e.thisKill, e.thisFn
 	isInsert := e.selfInsert
 	if k.Name != "C-_" && !(e.vi.normal && k.Rune == 'u') && string(before.buf) != string(e.buf) {
 		if !isInsert || !e.inserted {
@@ -212,6 +246,17 @@ func (e *Editor) dispatch(k Key) result {
 		e.cols, e.rows = e.tty.Size()
 		return resNone
 	}
+	if e.recording && e.macroDepth == 0 {
+		e.recorded = append(e.recorded, k)
+	}
+	if f := e.pending; f != nil {
+		e.pending = nil
+		return f(k)
+	}
+	// digits (and a leading -) after a numeric argument extend it
+	if e.argSet && (k.Rune >= '0' && k.Rune <= '9' || k.Rune == '-' && !e.argDigits) {
+		return e.argument("digit-argument", k)
+	}
 	if e.search == nil && e.menu == nil && !e.vi.normal {
 		seq := strings.Join(append(e.keyseq, k.String()), " ")
 		if e.prefixes[seq] {
@@ -223,6 +268,7 @@ func (e *Editor) dispatch(k Key) result {
 			e.keyseq = nil
 			switch {
 			case e.bound(seq):
+				e.keyseqDone = strings.Fields(seq)
 				return e.runSeq(seq)
 			case e.bound(prev): // the shorter binding, then the key on its own
 				if r := e.runSeq(prev); r != resNone {
@@ -241,6 +287,7 @@ func (e *Editor) dispatch(k Key) result {
 		e.searchKey(k)
 		return resNone
 	}
+	e.prevHistIdx = e.histIdx
 	if k.Name != "up" && k.Name != "down" {
 		e.histIdx = -1
 	}
@@ -280,6 +327,7 @@ func (e *Editor) handleEmacs(k Key) result {
 		return resEOF
 	}
 	name, _ := e.binding(k)
+	e.keyseqDone = []string{k.String()}
 	return e.run(name, k)
 }
 
@@ -287,12 +335,46 @@ func (e *Editor) handleEmacs(k Key) result {
 // a readline function, or a macro, whose text is read as keys as readline
 // does. Unbound printable keys insert themselves.
 func (e *Editor) run(name string, k Key) result {
+	switch name {
+	case "digit-argument", "universal-argument":
+		return e.argument(name, k)
+	case "do-lowercase-version":
+		if l := lowerKey(k); l != k {
+			return e.handleEmacs(l)
+		}
+		return resNone
+	}
+	e.argWasSet = e.argSet
+	n := e.takeCount()
+	if n < 0 {
+		if o, ok := opposite[name]; ok {
+			name, n = o, -n
+		}
+	}
+	e.count, e.thisFn = n, name
+	if countAware[name] || n <= 1 {
+		return e.run1(name, k)
+	}
+	for range min(n, 4096) {
+		if r := e.run1(name, k); r != resNone {
+			return r
+		}
+	}
+	return resNone
+}
+
+func (e *Editor) run1(name string, k Key) result {
 	switch {
 	case strings.HasPrefix(name, "\x00"):
 		return e.runMacro(name[1:])
 	case name == "self-insert" || name == "":
 		if r := keyRune(k); r != 0 && (name != "" || k.Rune != 0) {
-			e.insert(r)
+			if e.overwrite && e.pos < len(e.buf) {
+				e.buf[e.pos] = r
+				e.pos++
+			} else {
+				e.insert(r)
+			}
 			e.selfInsert = true
 		}
 	case actions[name] != nil:
@@ -461,14 +543,33 @@ func (e *Editor) runWidget(i int) {
 	e.pos = min(max(point, 0), len(e.buf))
 }
 
-// kill removes buf[i:j] into the yank buffer.
+// kill removes buf[i:j] into the kill ring.
 func (e *Editor) kill(i, j int) {
 	if i >= j {
 		return
 	}
-	e.yank = append([]rune{}, e.buf[i:j]...)
+	e.copyKill(i, j)
 	e.buf = append(e.buf[:i], e.buf[j:]...)
 	e.pos = i
+}
+
+// copyKill puts buf[i:j] into the kill ring; right after another kill it
+// joins that one, before it when killing backward, as readline does.
+func (e *Editor) copyKill(i, j int) {
+	if i >= j {
+		return
+	}
+	text := append([]rune{}, e.buf[i:j]...)
+	switch {
+	case e.lastKill && len(e.killRing) > 0 && i < e.pos:
+		e.killRing[0] = append(text, e.killRing[0]...)
+	case e.lastKill && len(e.killRing) > 0:
+		e.killRing[0] = append(e.killRing[0], text...)
+	default:
+		e.killRing = append([][]rune{text}, e.killRing[:min(len(e.killRing), 9)]...)
+	}
+	e.yank = e.killRing[0]
+	e.thisKill = true
 }
 
 func (e *Editor) insert(r ...rune) {
