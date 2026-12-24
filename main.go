@@ -31,6 +31,9 @@ func main() {
 		if err != nil {
 			fatal(err)
 		}
+		if exe, err = persistExe(exe); err != nil {
+			fatal(err)
+		}
 		fmt.Print(glue.Bash(exe, keys))
 	case "editor":
 		if err := runEditor(); err != nil {
@@ -149,6 +152,24 @@ func (c *commandSet) has(name string) bool {
 		return err == nil && !st.IsDir() && st.Mode()&0o111 != 0
 	}
 	return c.shell[name] || c.path[name]
+}
+
+// persistExe copies a binary built by `go run` (deleted when it exits) to the
+// runtime dir, so the glue can start the editor from it.
+func persistExe(exe string) (string, error) {
+	if !strings.Contains(exe, string(filepath.Separator)+"go-build") {
+		return exe, nil
+	}
+	data, err := os.ReadFile(exe)
+	if err != nil {
+		return "", err
+	}
+	dst := filepath.Join(runtimeDir(), "promptus")
+	tmp := dst + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o700); err != nil {
+		return "", err
+	}
+	return dst, os.Rename(tmp, dst)
 }
 
 func runtimeDir() string {
