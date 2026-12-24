@@ -72,6 +72,7 @@ type session struct {
 	keymaps    map[string]string        // bash's readline keymaps (bind -p, bind -s) by name
 	macros     []string                 // the user's macros at init: keymap \x1f bind -s line
 	rlvars     string                   // bash's readline variables (bind -v)
+	version    string                   // $BASH_VERSION ($MACHTYPE)
 	viCmd      map[string]string        // parsed vi-command keymap
 }
 
@@ -107,6 +108,8 @@ func runEditor() error {
 		case "keymapfile": // at init
 			s.keymapFile = m.Body
 			defer os.Remove(m.Body)
+		case "version": // at init
+			s.version = m.Body
 		case "macros": // at init
 			s.macros = splitLines(m.Body)
 		case "widgets":
@@ -178,6 +181,7 @@ func (s *session) edit(m proto.Msg) error {
 		RunWidget:   s.runWidget,
 		EditCommand: s.editCommand,
 		HistExpand:  s.histExpand,
+		Version:     s.version,
 
 		Theme:       editor.NewTheme(s.config),
 		Autosuggest: s.config["AUTOSUGGEST"] != "0",

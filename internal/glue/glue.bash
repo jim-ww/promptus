@@ -505,6 +505,7 @@ __promptus_init() {
 	__promptus_join $'\n' "${__promptus_macros[@]}"
 	__promptus_send macros "" "$__promptus_joined"
 	__promptus_send keymapfile "" "$kmfile"
+	__promptus_send version "" "$BASH_VERSION ($MACHTYPE)"
 
 	__promptus_disabled=0 __promptus_cancelled=0 __promptus_cont=0
 	__promptus_compgen_v=0

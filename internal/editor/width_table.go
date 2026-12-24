@@ -499,4 +499,3 @@ var zeroTable = []runeRange{
 	{0xe0020, 0xe007f},
 	{0xe0100, 0xe01ef},
 }
-

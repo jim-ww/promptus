@@ -38,6 +38,7 @@ type Shell struct {
 	EditCommand func(text string, vi bool) (string, bool)
 	// HistExpand performs bash's history expansion on a line (history -p)
 	HistExpand func(line string) (string, bool)
+	Version    string // $BASH_VERSION ($MACHTYPE)
 
 	// programmable completion (bash `complete` specs), run in bash
 	WordBreaks   string

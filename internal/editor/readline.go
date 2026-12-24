@@ -48,14 +48,15 @@ func addReadlineActions() {
 			e.cursorRow = 0
 			return resNone
 		},
-		"overwrite-mode":       func(e *Editor) result { e.overwrite = !e.overwrite; return resNone },
-		"tilde-expand":         (*Editor).tildeExpand,
-		"operate-and-get-next": (*Editor).operateAndGetNext,
-		"start-kbd-macro":      func(e *Editor) result { e.recording, e.recorded = true, nil; return resNone },
-		"end-kbd-macro":        (*Editor).endKbdMacro,
-		"call-last-kbd-macro":  (*Editor).callKbdMacro,
-		"possible-completions": func(e *Editor) result { e.listCompletions(e.completions()); return resNone },
-		"insert-completions":   (*Editor).insertCompletions,
+		"overwrite-mode":        func(e *Editor) result { e.overwrite = !e.overwrite; return resNone },
+		"display-shell-version": (*Editor).displayShellVersion,
+		"tilde-expand":          (*Editor).tildeExpand,
+		"operate-and-get-next":  (*Editor).operateAndGetNext,
+		"start-kbd-macro":       func(e *Editor) result { e.recording, e.recorded = true, nil; return resNone },
+		"end-kbd-macro":         (*Editor).endKbdMacro,
+		"call-last-kbd-macro":   (*Editor).callKbdMacro,
+		"possible-completions":  func(e *Editor) result { e.listCompletions(e.completions()); return resNone },
+		"insert-completions":    (*Editor).insertCompletions,
 		"menu-complete-backward": func(e *Editor) result {
 			e.complete()
 			if e.menu != nil {
@@ -674,6 +675,18 @@ func (e *Editor) historyExpand() {
 		e.buf = []rune(out)
 		e.pos = len(e.buf)
 	}
+}
+
+// displayShellVersion prints bash's version under the line, which stays,
+// and continues editing below, as bash's display-shell-version does.
+func (e *Editor) displayShellVersion() result {
+	if e.sh.Version == "" {
+		return resNone
+	}
+	e.finish()
+	e.tty.Write([]byte(e.content("").out.String() + "\x1b[0m\r\nGNU bash, version " + e.sh.Version + "\r\n"))
+	e.cursorRow = 0
+	return resNone
 }
 
 // lowerKey is the key with its letter lowercased (do-lowercase-version).

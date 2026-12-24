@@ -335,3 +335,12 @@ func TestViCommandKeymapFromBash(t *testing.T) {
 	s.typ("0dw.")
 	s.waitLast("$")
 }
+
+func TestDisplayShellVersion(t *testing.T) {
+	s := start(t, opts{})
+	s.typ("echo x")
+	s.keys("C-x", "C-v")
+	s.waitFor("$ echo x\nGNU bash, version ")
+	s.keys("Enter")
+	s.waitFor("\nx\n$")
+}
