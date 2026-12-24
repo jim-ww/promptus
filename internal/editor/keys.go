@@ -124,14 +124,10 @@ func decodeEsc(src byteSource) (Key, error) {
 
 func csiName(params string, final byte) string {
 	switch final {
-	case 'A':
-		return modName(params) + "up"
-	case 'B':
-		return modName(params) + "down"
-	case 'C':
-		return modName(params) + "right"
-	case 'D':
-		return modName(params) + "left"
+	case 'A', 'B', 'C', 'D':
+		if mod, ok := modName(params); ok {
+			return mod + [...]string{"up", "down", "right", "left"}[final-'A']
+		}
 	case 'H':
 		return "home"
 	case 'F':
@@ -161,15 +157,18 @@ func csiName(params string, final byte) string {
 	return "csi-" + params + string(final)
 }
 
-// modName maps xterm modifier parameters ("1;3" = Alt, "1;5" = Ctrl).
-func modName(params string) string {
+// modName maps the modifier parameters of a cursor key: xterm's "1;3" = Alt,
+// "1;5" = Ctrl, and the older "3", "5". Other modifiers are not known keys.
+func modName(params string) (string, bool) {
 	switch params {
-	case "1;3":
-		return "M-"
-	case "1;5":
-		return "C-"
+	case "", "1":
+		return "", true
+	case "1;3", "3":
+		return "M-", true
+	case "1;5", "5":
+		return "C-", true
 	}
-	return ""
+	return "", false
 }
 
 // bytesSource decodes keys from a fixed byte sequence.

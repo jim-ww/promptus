@@ -50,3 +50,14 @@ func TestReplyTail(t *testing.T) {
 		}
 	}
 }
+
+func TestCursorKeyModifiers(t *testing.T) {
+	for seq, want := range map[string]string{
+		`\e[D`: "left", `\eOD`: "left", `\e[1;5D`: "C-left", `\e[5D`: "C-left",
+		`\e[1;3C`: "M-right", `\e[1;2D`: "csi-1;2D",
+	} {
+		if k, ok := KeyFromSeq(seq); !ok || k.String() != want {
+			t.Errorf("%s: %q %v, want %q", seq, k.String(), ok, want)
+		}
+	}
+}
