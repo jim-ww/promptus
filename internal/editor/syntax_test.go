@@ -1,0 +1,87 @@
+package editor
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// styleCodes shows styles as one letter per rune.
+var styleCodes = map[style]byte{
+	stPlain: '.', stCommand: 'c', stError: 'e', stOperator: 'o', stString: 's',
+	stVariable: 'v', stComment: '#', stPath: 'p', stOption: '-',
+}
+
+func TestSyntaxStyles(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "file"), nil, 0o600)
+	known := map[string]bool{"echo": true, "ls": true, "cat": true, "grep": true, "true": true, "sudo": true}
+	h := &highlighter{isCommand: func(s string) bool { return known[s] }, cwd: dir, paths: map[string]bool{}}
+	tests := []struct{ in, want string }{
+		{"echo hi", "cccc..."},
+		{"nope x", "eeee.."},
+		{"echo file", "cccc.pppp"},
+		{"for x in a b; do echo $x; done", "ccc.v.cc....o.cc.cccc.vvo.cccc"},
+		{"[[ -f file && $y == z ]]", "cc.--.pppp.oo.vv......cc"},
+		{"a=(1 2) echo", "..o...o.cccc"},
+		{"(( i++ ))", "oo.....oo"},
+		{"case $x in a|b) echo;; esac", "cccc.vv.cc..o.o.ccccoo.cccc"},
+		{`echo "a $b $(ls) c"`, "cccc.sssvvsooccosss"},
+		{"cat <<EOF\nhello $x\nEOF\necho", "ccc.oosss.ssssssss.sss.cccc"},
+		{">out echo", "o....cccc"},
+		{`echo $'a\'b' x`, "cccc.sssssss.."},
+		{"f() { echo; }", "coo.c.cccco.c"},
+		{"echo x # note", "cccc...######"},
+		{"ls 2>&1 | grep -v x", "cc.ooo..o.cccc.--.."},
+		{"echo `ls`", "cccc.occo"},
+		{"x=1", "..."},
+		{"time -p ls", "cccc.--.cc"},
+		{"if true; then nope; fi", "cc.cccco.cccc.eeeeo.cc"},
+		{"echo $(echo $(ls))", "cccc.oocccc.ooccoo"},
+		{"cat <(ls) file", "ccc.oocco.pppp"},
+		{`echo "unterminated $x`, "cccc.ssssssssssssssvv"},
+		{"echo ${x:-a b}", "cccc.vvvvvvvvv"},
+		{"echo $((1 + $y))", "cccc.ooo....vvoo"},
+		{"function g { ls; }", "cccccccc.c.c.cco.c"},
+		{"! nope", "c.eeee"},
+		{"echo a\\\n  ls", "cccc........"},
+		{"echo a &>/dev/null", "cccc...ooppppppppp"},
+	}
+	for _, tt := range tests {
+		st := h.styles([]rune(tt.in))
+		got := make([]byte, len(st))
+		for i, s := range st {
+			got[i] = styleCodes[s]
+		}
+		if string(got) != tt.want {
+			t.Errorf("%q\n got  %s\n want %s", tt.in, got, tt.want)
+		}
+	}
+}
+
+func TestSyntaxNeverHangs(t *testing.T) {
+	h := &highlighter{isCommand: func(string) bool { return false }, paths: map[string]bool{}}
+	for _, in := range []string{"((", "$((", "$(", "${", "`", "<<", "[[", "case", "case x in", "case x in (", "for", ")))", "a=(", ";;", "&&&", "<(", "\\", "'", "\"$(", "f(", "function", "2>", "esac esac", "\"`", "$'\\"} {
+		h.styles([]rune(in))
+	}
+}
+
+func FuzzSyntax(f *testing.F) {
+	for _, s := range []string{"for x in a; do echo $x; done", "case $x in a) ls;; esac", `echo "$(ls ${x:-y})"`, "cat <<-EOF\n\tx\n\tEOF", "[[ a < b ]]", "a=(1 2) ((x++))"} {
+		f.Add(s)
+	}
+	h := &highlighter{isCommand: func(string) bool { return true }, paths: map[string]bool{}}
+	f.Fuzz(func(t *testing.T, s string) {
+		if st := h.styles([]rune(s)); len(st) != len([]rune(s)) {
+			t.Fatalf("%d styles for %d runes", len(st), len([]rune(s)))
+		}
+	})
+}
+
+func BenchmarkSyntax(b *testing.B) {
+	h := &highlighter{isCommand: func(string) bool { return true }, paths: map[string]bool{"x": false}}
+	buf := []rune(`for f in *.go; do if [[ -f "$f" ]]; then echo "$(wc -l < "$f") $f" | grep -v x 2>&1; fi; done # count`)
+	for b.Loop() {
+		h.styles(buf)
+	}
+}
