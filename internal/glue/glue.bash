@@ -5,14 +5,27 @@ __promptus_send() { # kind args body
 	printf '%s %d %s\n%s' "$1" "${#3}" "$2" "$3" >&"$__promptus_out"
 }
 
-# one write: cwd, PATH, prompt, then the readline buffer, point, exit status
-# of the last command and the key that started the editor
+# one write: settings (PROMPTUS_* variables), cwd, PATH, word breaks,
+# prompt, then the readline buffer, point, exit status of the last command,
+# editing mode and the key that started the editor
 __promptus_send_edit() { # status key
-	local point=$READLINE_POINT LC_ALL=C
-	printf 'cwd %d\n%spath %d\n%swordbreaks %d\n%sprompt %d\n%sedit %d %d %d %s\n%s' \
-		"${#PWD}" "$PWD" "${#PATH}" "$PATH" "${#COMP_WORDBREAKS}" "$COMP_WORDBREAKS" \
+	local point=$READLINE_POINT cfg= v mode=emacs
+	for v in ${!PROMPTUS_@}; do
+		cfg+=$v=${!v}$'\n'
+	done
+	[[ ${NO_COLOR-} ]] && cfg+=NO_COLOR=1$'\n'
+	[[ -o vi ]] && mode=vi
+	local LC_ALL=C
+	printf 'config %d\n%scwd %d\n%spath %d\n%swordbreaks %d\n%sprompt %d\n%sedit %d %d %d %s %s\n%s' \
+		"${#cfg}" "$cfg" "${#PWD}" "$PWD" "${#PATH}" "$PATH" "${#COMP_WORDBREAKS}" "$COMP_WORDBREAKS" \
 		"${#__promptus_prompt}" "$__promptus_prompt" \
-		"${#READLINE_LINE}" "$point" "$1" "${2:--}" "$READLINE_LINE" >&"$__promptus_out"
+		"${#READLINE_LINE}" "$point" "$1" "$mode" "${2:--}" "$READLINE_LINE" >&"$__promptus_out"
+}
+
+__promptus_join() { # separator words...
+	local IFS=$1
+	shift
+	__promptus_joined="$*"
 }
 
 # sets kind, len, arg, body in the caller's scope
@@ -246,6 +259,23 @@ __promptus_edit() { # key lastarg
 			__promptus_send vars "" "$out"
 			;;
 		pcomp) __promptus_pcomp "$body" $arg ;;
+		widget)
+			READLINE_LINE=$body
+			READLINE_POINT=${arg#* }
+			eval "${__promptus_widget_cmds[${arg%% *}]}"
+			__promptus_send widget "$READLINE_POINT" "$READLINE_LINE"
+			;;
+		eof)
+			# C-d on an empty line
+			if [[ -o ignoreeof ]]; then
+				printf '\nUse "exit" to leave the shell.\n' >&2
+				READLINE_LINE=
+				READLINE_POINT=0
+				__promptus_cancelled=1
+				return
+			fi
+			exit "$st"
+			;;
 		esac
 	done
 	__promptus_disable
@@ -274,12 +304,31 @@ __promptus_unbind() {
 	bind '"\eOB": next-history'
 	bind '"\t": complete'
 	bind '"\C-r": reverse-search-history'
+	__promptus_bind_widgets
 	__promptus_disabled=2
+}
+
+# the user's bind -x widgets keep their keys
+__promptus_bind_widgets() {
+	local i
+	for i in "${!__promptus_widget_keys[@]}"; do
+		bind -x "\"${__promptus_widget_keys[i]}\": ${__promptus_widget_cmds[i]}"
+	done
 }
 
 __promptus_init() {
 	[[ $- == *i* && -t 0 && -t 1 ]] || return 0
 	((BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 1))) || return 0
+
+	# the user's bind -x widgets, before ours exist
+	__promptus_widget_keys=() __promptus_widget_cmds=()
+	local __l
+	while IFS= read -r __l; do
+		[[ $__l ]] || continue
+		eval "set -- $__l" 2>/dev/null || continue
+		__promptus_widget_keys+=("$1")
+		__promptus_widget_cmds+=("$2")
+	done <<<"$(bind -X 2>/dev/null)"
 
 	# job control off while starting: the editor must be in bash's process
 	# group to read the terminal
@@ -294,6 +343,8 @@ __promptus_init() {
 	exec {__promptus_in}<&"${__PROMPTUS[0]}" {__promptus_out}>&"${__PROMPTUS[1]}"
 
 	__promptus_send histfile "" "${HISTFILE-}"
+	__promptus_join $'\n' "${__promptus_widget_keys[@]}"
+	__promptus_send widgets "" "$__promptus_joined"
 
 	__promptus_disabled=0 __promptus_cancelled=0
 	__promptus_compgen_v=0
@@ -309,6 +360,7 @@ __promptus_init() {
 	bind -x '"\C-x\C-_T": __promptus_edit tab "$_"'
 	bind -x '"\C-x\C-_R": __promptus_edit C-r "$_"'
 	bind -f @KEYS_FILE@
+	__promptus_bind_widgets
 }
 
 __promptus_init

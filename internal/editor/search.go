@@ -97,10 +97,10 @@ func (e *Editor) searchKey(k Key) {
 
 // lines renders the query line and up to maxRows-1 results; it returns the
 // cursor column on the query line.
-func (s *search) lines(cols, maxRows int) ([]string, int) {
+func (s *search) lines(cols, maxRows int, th *Theme) ([]string, int) {
 	q := string(s.query)
 	count := strconv.Itoa(len(s.results))
-	out := []string{sgrDim + searchLabel + "\x1b[0m" + q + "  " + sgrDim + count + "\x1b[0m"}
+	out := []string{th[stDim] + searchLabel + th[stPlain] + q + "  " + th[stDim] + count + th[stPlain]}
 	cursor := stringWidth(searchLabel) + stringWidth(q)
 
 	visible := max(min(len(s.results), maxRows-1, 10), 0)
@@ -110,22 +110,22 @@ func (s *search) lines(cols, maxRows int) ([]string, int) {
 		s.scroll = s.sel - visible + 1
 	}
 	for i := s.scroll; i < s.scroll+visible && i < len(s.results); i++ {
-		out = append(out, resultLine(s.results[i], cols, i == s.sel))
+		out = append(out, resultLine(s.results[i], cols, i == s.sel, th))
 	}
 	return out, cursor
 }
 
 // resultLine shows an entry on one row, matched characters emphasized and
 // newlines as ↵.
-func resultLine(r fuzzy.Result, cols int, selected bool) string {
+func resultLine(r fuzzy.Result, cols int, selected bool, th *Theme) string {
 	matched := map[int]bool{}
 	for _, p := range r.Pos {
 		matched[p] = true
 	}
 	var b strings.Builder
-	base := "\x1b[0m"
+	base := th[stPlain]
 	if selected {
-		base = sgrSelected
+		base = th[stSelected]
 		b.WriteString(base + "> ")
 	} else {
 		b.WriteString("  ")
@@ -143,7 +143,7 @@ func resultLine(r fuzzy.Result, cols int, selected bool) string {
 			break
 		}
 		if matched[i] {
-			b.WriteString("\x1b[1;4m" + string(c) + "\x1b[0m" + base)
+			b.WriteString(th[stMatch] + string(c) + base)
 		} else {
 			b.WriteRune(c)
 		}

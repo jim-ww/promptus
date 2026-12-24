@@ -19,16 +19,26 @@ type Shell struct {
 	Vars      func() []string
 	AutoCD    bool
 
+	Theme       Theme
+	Autosuggest bool
+	Vi          bool // bash's editing mode is vi
+
+	// user `bind -x` widgets: key → index for RunWidget, which runs the
+	// widget in bash with READLINE_LINE/READLINE_POINT and returns them
+	Widgets   map[string]int
+	RunWidget func(i int, line string, point int) (string, int, error)
+
 	// programmable completion (bash `complete` specs), run in bash
 	WordBreaks   string
 	Programmable func(complete.Request) (complete.Result, error)
 }
 
 type Editor struct {
-	tty  *tty.TTY
-	hist *history.History
-	sh   Shell
-	hl   *highlighter
+	tty   *tty.TTY
+	hist  *history.History
+	sh    Shell
+	hl    *highlighter
+	theme Theme
 
 	prompt      string // last line of the prompt, without \001/\002 markers
 	promptWidth int
@@ -50,25 +60,36 @@ func New(t *tty.TTY, h *history.History) *Editor {
 	return &Editor{tty: t, hist: h}
 }
 
+// Outcome of an edit.
+type Outcome int
+
+const (
+	Accept Outcome = iota
+	Cancel
+	EOF // C-d on an empty line
+)
+
 type result int
 
 const (
 	resNone result = iota
 	resAccept
 	resCancel
+	resEOF
 )
 
 // Edit takes over the terminal. bash has cleared the prompt's last line and
 // left the cursor at its column 0; prompt is the expanded prompt, line and
 // point readline's buffer, key an optional first key ("up", "down", "tab")
-// that started the editor. It returns the final line, whether it was
-// accepted (false: cancelled), and an escape sequence that repaints the
-// accepted line highlighted once readline has redrawn it plain (for PS0).
-func (e *Editor) Edit(sh Shell, prompt, line string, point int, key string) (string, bool, string, error) {
+// that started the editor. It returns the final line, the outcome, and an
+// escape sequence that repaints the accepted line highlighted once readline
+// has redrawn it plain (for PS0).
+func (e *Editor) Edit(sh Shell, prompt, line string, point int, key string) (string, Outcome, string, error) {
 	if i := strings.LastIndexByte(prompt, '\n'); i >= 0 {
 		prompt = prompt[i+1:]
 	}
 	e.sh = sh
+	e.theme = sh.Theme
 	e.hl = &highlighter{isCommand: sh.IsCommand, cwd: sh.Cwd, paths: map[string]bool{}}
 	e.prompt, e.promptWidth = visible(prompt)
 	e.buf = []rune(line)
@@ -80,7 +101,7 @@ func (e *Editor) Edit(sh Shell, prompt, line string, point int, key string) (str
 	e.cols, e.rows = e.tty.Size()
 
 	if err := e.tty.Raw(); err != nil {
-		return line, true, "", err
+		return line, Accept, "", err
 	}
 	defer e.tty.Restore()
 
@@ -96,7 +117,7 @@ func (e *Editor) Edit(sh Shell, prompt, line string, point int, key string) (str
 		k, err := readKey(e.tty)
 		if err != nil {
 			e.finish()
-			return string(e.buf), true, "", err
+			return string(e.buf), Accept, "", err
 		}
 		if r := e.handle(k); r != resNone {
 			return e.done(r)
@@ -106,17 +127,30 @@ func (e *Editor) Edit(sh Shell, prompt, line string, point int, key string) (str
 	}
 }
 
-func (e *Editor) done(r result) (string, bool, string, error) {
-	if r == resCancel {
+func (e *Editor) done(r result) (string, Outcome, string, error) {
+	switch r {
+	case resCancel:
 		e.cancelled()
-		return "", false, "", nil
+		return "", Cancel, "", nil
+	case resEOF:
+		// leave the empty prompt; bash prints "exit" after it
+		e.tty.Write([]byte(up(e.cursorRow) + "\r" + e.content("").out.String() + "\x1b[J"))
+		return "", EOF, "", nil
 	}
 	ps0 := e.overlay()
 	e.finish()
-	return string(e.buf), true, ps0, nil
+	return string(e.buf), Accept, ps0, nil
 }
 
 func (e *Editor) handle(k Key) result {
+	if k.Name == "resize" {
+		e.cols, e.rows = e.tty.Size()
+		return resNone
+	}
+	if i, ok := e.sh.Widgets[k.String()]; ok && e.sh.RunWidget != nil {
+		e.runWidget(i)
+		return resNone
+	}
 	if e.search != nil {
 		e.searchKey(k)
 		return resNone
@@ -170,7 +204,14 @@ func (e *Editor) handle(k Key) result {
 			e.buf = append(e.buf[:e.pos-1], e.buf[e.pos:]...)
 			e.pos--
 		}
-	case "delete", "C-d":
+	case "C-d":
+		if len(e.buf) == 0 {
+			return resEOF
+		}
+		if e.pos < len(e.buf) {
+			e.buf = append(e.buf[:e.pos], e.buf[e.pos+1:]...)
+		}
+	case "delete":
 		if e.pos < len(e.buf) {
 			e.buf = append(e.buf[:e.pos], e.buf[e.pos+1:]...)
 		}
@@ -201,6 +242,24 @@ func (e *Editor) handle(k Key) result {
 	return resNone
 }
 
+// runWidget hands the terminal and the buffer to a user `bind -x` widget,
+// as readline does: the line is cleared, the widget runs with readline's
+// terminal mode, then the line is redrawn with what it left in
+// READLINE_LINE and READLINE_POINT.
+func (e *Editor) runWidget(i int) {
+	e.menu, e.search = nil, nil
+	e.finish()
+	e.tty.Restore()
+	line, point, err := e.sh.RunWidget(i, string(e.buf), e.pos)
+	e.tty.Raw()
+	e.cols, e.rows = e.tty.Size()
+	if err != nil {
+		return
+	}
+	e.buf = []rune(line)
+	e.pos = min(max(point, 0), len(e.buf))
+}
+
 func (e *Editor) insert(r ...rune) {
 	e.buf = append(e.buf[:e.pos], append(r, e.buf[e.pos:]...)...)
 	e.pos += len(r)
@@ -214,7 +273,7 @@ func (e *Editor) replace(start, end int, s []rune) {
 // suggest updates the ghost text: shown only with the cursor at the end.
 func (e *Editor) suggest() {
 	e.ghost = ""
-	if e.menu != nil || e.search != nil || e.pos != len(e.buf) || len(e.buf) == 0 {
+	if !e.sh.Autosuggest || e.menu != nil || e.search != nil || e.pos != len(e.buf) || len(e.buf) == 0 {
 		return
 	}
 	if s, ok := e.hist.Suggest(string(e.buf), e.sh.Cwd); ok {

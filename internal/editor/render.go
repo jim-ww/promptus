@@ -12,6 +12,7 @@ type layout struct {
 	cursorRow, cursorCol int
 	cols                 int
 	cur                  style
+	theme                *Theme
 }
 
 // put draws one rune, wrapping explicitly at the right margin. Tabs, control
@@ -57,7 +58,7 @@ func (l *layout) wrap() {
 
 func (l *layout) setStyle(s style) {
 	if s != l.cur {
-		l.out.WriteString(sgr[s])
+		l.out.WriteString(l.theme[s])
 		l.cur = s
 	}
 }
@@ -72,10 +73,10 @@ func (l *layout) rows() int {
 
 // content draws prompt, buffer and optionally the ghost text.
 func (e *Editor) content(ghost string) *layout {
-	l := &layout{cols: e.cols}
+	l := &layout{cols: e.cols, theme: &e.theme}
 	l.out.WriteString(e.prompt)
 	l.cur = stPlain
-	l.out.WriteString(sgr[stPlain])
+	l.out.WriteString(e.theme[stPlain])
 	l.col = e.promptWidth % e.cols
 	l.row = e.promptWidth / e.cols
 	if l.col == 0 && l.row > 0 {
@@ -119,10 +120,10 @@ func (e *Editor) render() {
 	maxRows := max(e.rows-l.rows()-1, 3)
 	switch {
 	case e.search != nil:
-		below, belowCol = e.search.lines(e.cols, maxRows)
+		below, belowCol = e.search.lines(e.cols, maxRows, &e.theme)
 		belowCursor = 0
 	case e.menu != nil:
-		below = e.menu.lines(e.cols, maxRows)
+		below = e.menu.lines(e.cols, maxRows, &e.theme)
 	}
 	last := l.row
 	fresh := l.col == 0 && l.row > 0 // after an exact wrap: at the start of an empty row

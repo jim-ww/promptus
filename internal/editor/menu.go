@@ -17,15 +17,9 @@ type menu struct {
 	scroll     int    // first visible grid row
 }
 
-const (
-	sgrDir      = "\x1b[34m"
-	sgrSelected = "\x1b[7m"
-	sgrDim      = "\x1b[90m"
-)
-
 // lines lays the candidates out in columns (column-major, like ls), at most
 // maxRows rows, keeping the selection visible.
-func (m *menu) lines(cols, maxRows int) []string {
+func (m *menu) lines(cols, maxRows int, th *Theme) []string {
 	widths := m.layout(cols)
 	ncols := len(widths)
 
@@ -54,9 +48,9 @@ func (m *menu) lines(cols, maxRows int) []string {
 			cand := m.cands[i]
 			text := truncate(cand.Display, min(widths[c]-gap, cols-1))
 			if i == m.sel {
-				b.WriteString(sgrSelected)
+				b.WriteString(th[stSelected])
 			} else if cand.Dir {
-				b.WriteString(sgrDir)
+				b.WriteString(th[stDir])
 			}
 			b.WriteString(text)
 			b.WriteString("\x1b[0m")
@@ -67,7 +61,7 @@ func (m *menu) lines(cols, maxRows int) []string {
 		out = append(out, b.String())
 	}
 	if more {
-		out = append(out, sgrDim+"rows "+strconv.Itoa(m.scroll+1)+"–"+strconv.Itoa(m.scroll+visible)+
+		out = append(out, th[stDim]+"rows "+strconv.Itoa(m.scroll+1)+"–"+strconv.Itoa(m.scroll+visible)+
 			" of "+strconv.Itoa(m.nrows)+" ("+strconv.Itoa(len(m.cands))+" items)")
 	}
 	return out

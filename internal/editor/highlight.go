@@ -19,19 +19,69 @@ const (
 	stPath   // argument naming an existing file
 	stGhost  // autosuggestion
 	stOption // -x, --long
+	stSelected
+	stDir
+	stDim
+	stMatch // fuzzy search match
+	stCount
 )
 
-var sgr = [...]string{
-	stPlain:    "\x1b[0m",
-	stCommand:  "\x1b[0;32m",
-	stError:    "\x1b[0;31m",
-	stOperator: "\x1b[0;36m",
-	stString:   "\x1b[0;33m",
-	stVariable: "\x1b[0;35m",
-	stComment:  "\x1b[0;90m",
-	stPath:     "\x1b[0;4m",
-	stGhost:    "\x1b[0;90m",
-	stOption:   "\x1b[0;34m",
+// Theme maps styles to escape sequences.
+type Theme [stCount]string
+
+var themeNames = map[string]style{
+	"HL_COMMAND":    stCommand,
+	"HL_ERROR":      stError,
+	"HL_OPERATOR":   stOperator,
+	"HL_STRING":     stString,
+	"HL_VARIABLE":   stVariable,
+	"HL_COMMENT":    stComment,
+	"HL_PATH":       stPath,
+	"HL_OPTION":     stOption,
+	"HL_SUGGESTION": stGhost,
+	"MENU_SELECTED": stSelected,
+	"MENU_DIR":      stDir,
+	"SEARCH_MATCH":  stMatch,
+}
+
+var defaultSGR = [stCount]string{
+	stCommand:  "32",
+	stError:    "31",
+	stOperator: "36",
+	stString:   "33",
+	stVariable: "35",
+	stComment:  "90",
+	stPath:     "4",
+	stGhost:    "90",
+	stOption:   "34",
+	stSelected: "7",
+	stDir:      "34",
+	stDim:      "90",
+	stMatch:    "1;4",
+}
+
+// NewTheme builds the theme from PROMPTUS_* settings: SGR parameters per
+// style name, e.g. HL_COMMAND=1;32. With NO_COLOR set, only the selection is
+// marked (reverse video).
+func NewTheme(cfg map[string]string) Theme {
+	var t Theme
+	noColor := cfg["NO_COLOR"] != ""
+	for st := range stCount {
+		v := defaultSGR[st]
+		if noColor && st != stSelected {
+			v = ""
+		}
+		t[st] = "\x1b[0;" + v + "m"
+	}
+	if noColor {
+		return t
+	}
+	for name, st := range themeNames {
+		if v, ok := cfg[name]; ok {
+			t[st] = "\x1b[0;" + v + "m"
+		}
+	}
+	return t
 }
 
 const operators = "|&;()<>"

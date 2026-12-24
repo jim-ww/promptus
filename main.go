@@ -59,9 +59,12 @@ type session struct {
 	cwd      string
 	prompt   string
 	breaks   string
+	config   map[string]string
 	cmds     commandSet
 	vars     []string
 	pending  *history.Entry // accepted line, waiting for its exit status
+
+	widgetKeys map[string]int // user bind -x widgets by key
 }
 
 func runEditor() error {
@@ -87,8 +90,12 @@ func runEditor() error {
 			return nil // bash closed the pipe
 		}
 		switch m.Kind {
+		case "config":
+			s.config = parseConfig(m.Body)
 		case "histfile":
 			s.histfile = m.Body
+		case "widgets":
+			s.widgetKeys = parseWidgets(m.Body)
 		case "cwd":
 			s.cwd = m.Body
 		case "path":
@@ -114,7 +121,8 @@ func (s *session) edit(m proto.Msg) error {
 	}
 	point, _ := strconv.Atoi(arg(0))
 	status, _ := strconv.Atoi(arg(1))
-	key := arg(2)
+	vi := arg(2) == "vi"
+	key := arg(3)
 	if key == "-" {
 		key = ""
 	}
@@ -139,14 +147,22 @@ func (s *session) edit(m proto.Msg) error {
 		Vars:      s.loadVars,
 		AutoCD:    s.cmds.autocd,
 
+		Widgets:   s.widgetKeys,
+		RunWidget: s.runWidget,
+
+		Theme:       editor.NewTheme(s.config),
+		Autosuggest: s.config["AUTOSUGGEST"] != "0",
+		Vi:          vi,
+
 		WordBreaks:   s.breaks,
 		Programmable: s.programmable,
 	}
-	line, ok, ps0, err := s.ed.Edit(sh, s.prompt, m.Body, point, key)
+	line, out, ps0, err := s.ed.Edit(sh, s.prompt, m.Body, point, key)
 	if err != nil {
 		log.Print(err)
 	}
-	if ok {
+	switch out {
+	case editor.Accept:
 		if strings.TrimSpace(line) != "" {
 			e := history.Entry{Cmd: line, Cwd: s.cwd, Time: time.Now().Unix(), Status: -1}
 			s.pending = &e
@@ -154,8 +170,10 @@ func (s *session) edit(m proto.Msg) error {
 		}
 		s.conn.Send("ps0", ps0)
 		s.conn.Send("accept", line)
-	} else {
+	case editor.Cancel:
 		s.conn.Send("cancel", "")
+	case editor.EOF:
+		s.conn.Send("eof", "")
 	}
 	return s.conn.Flush()
 }
@@ -174,6 +192,35 @@ func (s *session) request(kind string, f func(proto.Msg)) error {
 		f(m)
 	}
 	return nil
+}
+
+// parseWidgets reads the keys of the user's bind -x widgets, one readline
+// key sequence per line; the line number identifies the widget.
+func parseWidgets(body string) map[string]int {
+	keys := map[string]int{}
+	for i, seq := range splitLines(body) {
+		if k, ok := editor.KeyFromSeq(seq); ok {
+			keys[k.String()] = i
+		}
+	}
+	return keys
+}
+
+// runWidget asks bash to run a user bind -x widget on the buffer.
+func (s *session) runWidget(i int, line string, point int) (string, int, error) {
+	s.conn.Send("widget", line, strconv.Itoa(i), strconv.Itoa(point))
+	if err := s.conn.Flush(); err != nil {
+		return "", 0, err
+	}
+	m, err := s.conn.Read()
+	if err != nil {
+		return "", 0, err
+	}
+	if m.Kind != "widget" || len(m.Args) == 0 {
+		return line, point, nil
+	}
+	p, _ := strconv.Atoi(m.Args[0])
+	return m.Body, p, nil
 }
 
 // programmable asks bash to run the completion spec for the request.
@@ -308,6 +355,18 @@ func (c *commandSet) all() []string {
 		c.changed = false
 	}
 	return c.sorted
+}
+
+// parseConfig reads NAME=value lines of PROMPTUS_* variables (prefix
+// removed) and NO_COLOR.
+func parseConfig(body string) map[string]string {
+	cfg := map[string]string{}
+	for _, l := range splitLines(body) {
+		if k, v, ok := strings.Cut(l, "="); ok {
+			cfg[strings.TrimPrefix(k, "PROMPTUS_")] = v
+		}
+	}
+	return cfg
 }
 
 func splitLines(s string) []string {

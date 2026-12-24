@@ -1,6 +1,8 @@
 package editor
 
 import (
+	"errors"
+	"strconv"
 	"unicode/utf8"
 
 	"promptus/internal/tty"
@@ -8,25 +10,48 @@ import (
 
 type Key struct {
 	Rune rune   // printable character, 0 for named keys
-	Name string // "C-a", "M-f", "left", "enter", ...
+	Name string // "C-a", "M-f", "left", "enter", "resize", ...
+}
+
+func (k Key) String() string {
+	if k.Rune != 0 {
+		return string(k.Rune)
+	}
+	return k.Name
 }
 
 const escTimeoutMs = 25
 
+// byteSource yields input bytes; ok is false when none arrives within
+// timeoutMs (negative: wait forever).
+type byteSource interface {
+	ReadByteTimeout(timeoutMs int) (b byte, ok bool, err error)
+}
+
 func readKey(t *tty.TTY) (Key, error) {
-	b, _, err := t.ReadByteTimeout(-1)
+	k, err := decodeKey(t)
+	if errors.Is(err, tty.ErrResize) {
+		return Key{Name: "resize"}, nil
+	}
+	return k, err
+}
+
+func decodeKey(src byteSource) (Key, error) {
+	b, _, err := src.ReadByteTimeout(-1)
 	if err != nil {
 		return Key{}, err
 	}
 	switch {
 	case b == 0x1b:
-		return readEsc(t)
+		return decodeEsc(src)
 	case b == '\r' || b == '\n':
 		return Key{Name: "enter"}, nil
 	case b == '\t':
 		return Key{Name: "tab"}, nil
 	case b == 0x7f || b == 0x08:
 		return Key{Name: "backspace"}, nil
+	case b == 0:
+		return Key{Name: "C-space"}, nil
 	case b < 0x20:
 		return Key{Name: "C-" + string(rune(b+'a'-1))}, nil
 	case b < 0x80:
@@ -35,7 +60,7 @@ func readKey(t *tty.TTY) (Key, error) {
 	// UTF-8 sequence
 	buf := []byte{b}
 	for !utf8.FullRune(buf) && len(buf) < utf8.UTFMax {
-		c, ok, err := t.ReadByteTimeout(escTimeoutMs)
+		c, ok, err := src.ReadByteTimeout(escTimeoutMs)
 		if err != nil {
 			return Key{}, err
 		}
@@ -48,8 +73,8 @@ func readKey(t *tty.TTY) (Key, error) {
 	return Key{Rune: r}, nil
 }
 
-func readEsc(t *tty.TTY) (Key, error) {
-	b, ok, err := t.ReadByteTimeout(escTimeoutMs)
+func decodeEsc(src byteSource) (Key, error) {
+	b, ok, err := src.ReadByteTimeout(escTimeoutMs)
 	if err != nil {
 		return Key{}, err
 	}
@@ -57,22 +82,27 @@ func readEsc(t *tty.TTY) (Key, error) {
 		return Key{Name: "esc"}, nil
 	}
 	if b != '[' && b != 'O' {
-		if b >= 0x20 && b < 0x7f {
+		switch {
+		case b >= 0x20 && b < 0x7f:
 			return Key{Name: "M-" + string(rune(b))}, nil
-		}
-		if b == 0x7f {
+		case b == 0x7f || b == 0x08:
 			return Key{Name: "M-backspace"}, nil
+		case b < 0x20 && b != 0x1b:
+			return Key{Name: "M-C-" + string(rune(b+'a'-1))}, nil
 		}
 		return Key{Name: "esc"}, nil
 	}
 	// CSI / SS3: parameters then a final byte in 0x40..0x7e
 	var params []byte
 	for {
-		c, ok, err := t.ReadByteTimeout(escTimeoutMs)
+		c, ok, err := src.ReadByteTimeout(escTimeoutMs)
 		if err != nil {
 			return Key{}, err
 		}
 		if !ok {
+			if len(params) == 0 {
+				return Key{Name: "M-" + string(rune(b))}, nil
+			}
 			return Key{Name: "esc"}, nil
 		}
 		if c >= 0x40 && c <= 0x7e {
@@ -85,19 +115,19 @@ func readEsc(t *tty.TTY) (Key, error) {
 func csiName(params string, final byte) string {
 	switch final {
 	case 'A':
-		return "up"
+		return modName(params) + "up"
 	case 'B':
-		return "down"
+		return modName(params) + "down"
 	case 'C':
 		return modName(params) + "right"
 	case 'D':
 		return modName(params) + "left"
-	case 'Z':
-		return "shift-tab"
 	case 'H':
 		return "home"
 	case 'F':
 		return "end"
+	case 'Z':
+		return "shift-tab"
 	case '~':
 		switch params {
 		case "1", "7":
@@ -110,7 +140,7 @@ func csiName(params string, final byte) string {
 			return "paste-start"
 		}
 	}
-	return "unknown"
+	return "csi-" + params + string(final)
 }
 
 // modName maps xterm modifier parameters ("1;3" = Alt, "1;5" = Ctrl).
@@ -122,4 +152,103 @@ func modName(params string) string {
 		return "C-"
 	}
 	return ""
+}
+
+// bytesSource decodes keys from a fixed byte sequence.
+type bytesSource struct{ b []byte }
+
+func (s *bytesSource) ReadByteTimeout(int) (byte, bool, error) {
+	if len(s.b) == 0 {
+		return 0, false, nil
+	}
+	c := s.b[0]
+	s.b = s.b[1:]
+	return c, true, nil
+}
+
+// KeyFromSeq converts a readline key sequence ("\C-t", "\ec", "\e[A") to
+// the key the editor decodes for the same bytes; ok is false if the
+// sequence is more than one key.
+func KeyFromSeq(seq string) (Key, bool) {
+	src := &bytesSource{b: seqBytes(seq)}
+	if len(src.b) == 0 {
+		return Key{}, false
+	}
+	k, err := decodeKey(src)
+	return k, err == nil && len(src.b) == 0
+}
+
+// seqBytes interprets readline's key sequence notation.
+func seqBytes(s string) []byte {
+	var out []byte
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if c != '\\' || i+1 >= len(s) {
+			out = append(out, c)
+			continue
+		}
+		i++
+		switch s[i] {
+		case 'C':
+			if i+2 < len(s) && s[i+1] == '-' {
+				i += 2
+				ch := s[i]
+				if ch == '?' {
+					out = append(out, 0x7f)
+				} else {
+					out = append(out, ch&0x1f)
+				}
+				continue
+			}
+			out = append(out, 'C')
+		case 'M':
+			if i+2 < len(s) && s[i+1] == '-' {
+				i++
+				out = append(out, 0x1b) // meta as escape prefix
+				continue
+			}
+			out = append(out, 'M')
+		case 'e':
+			out = append(out, 0x1b)
+		case 'a':
+			out = append(out, 7)
+		case 'b':
+			out = append(out, 8)
+		case 'd':
+			out = append(out, 0x7f)
+		case 'f':
+			out = append(out, 12)
+		case 'n':
+			out = append(out, '\n')
+		case 'r':
+			out = append(out, '\r')
+		case 't':
+			out = append(out, '\t')
+		case 'v':
+			out = append(out, 11)
+		case 'x':
+			j := i + 1
+			for j < len(s) && j < i+3 && isHex(s[j]) {
+				j++
+			}
+			v, _ := strconv.ParseUint(s[i+1:j], 16, 8)
+			out = append(out, byte(v))
+			i = j - 1
+		case '0', '1', '2', '3', '4', '5', '6', '7':
+			j := i
+			for j < len(s) && j < i+3 && s[j] >= '0' && s[j] <= '7' {
+				j++
+			}
+			v, _ := strconv.ParseUint(s[i:j], 8, 8)
+			out = append(out, byte(v))
+			i = j - 1
+		default:
+			out = append(out, s[i])
+		}
+	}
+	return out
+}
+
+func isHex(c byte) bool {
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
 }
