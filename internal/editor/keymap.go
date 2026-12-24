@@ -89,8 +89,9 @@ func init() {
 			}
 			return resNone
 		},
-		"accept-suggestion":      func(e *Editor) result { e.acceptGhost(false); return resNone },
-		"accept-suggestion-word": func(e *Editor) result { e.acceptGhost(true); return resNone },
+		"edit-and-execute-command": (*Editor).editAndExecute,
+		"accept-suggestion":        func(e *Editor) result { e.acceptGhost(false); return resNone },
+		"accept-suggestion-word":   func(e *Editor) result { e.acceptGhost(true); return resNone },
 	}
 }
 
@@ -116,6 +117,8 @@ var defaultKeymap = map[string]string{
 	"down": "next-history", "C-n": "next-history",
 	"C-r": "reverse-search-history", "C-s": "forward-search-history",
 	"paste-start": "bracketed-paste-begin",
+	"C-x C-u":     "undo", "C-x C-g": "abort", "C-x backspace": "backward-kill-line",
+	"C-x C-e": "edit-and-execute-command",
 }
 
 func (e *Editor) deleteChar() result {

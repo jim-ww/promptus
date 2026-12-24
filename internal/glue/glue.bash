@@ -294,15 +294,24 @@ __promptus_edit() { # key lastarg
 			__promptus_send vars "" "$out"
 			;;
 		pcomp) __promptus_pcomp "$body" $arg ;;
+		editcmd)
+			# edit-and-execute-command: fc -e "${VISUAL:-${EDITOR:-emacs}}"
+			local __e=${VISUAL:-${EDITOR:-emacs}}
+			[[ $arg == vi ]] && __e=${VISUAL:-${EDITOR:-vi}}
+			eval "$__e" '"$body"'
+			__promptus_send editcmd "$?" ""
+			;;
 		compgen)
 			# shellcheck disable=SC2086 # the action's words
 			__promptus_compgen out $arg -- "$body"
 			__promptus_send compgen "" "$out"
 			;;
 		widget)
-			READLINE_LINE=$body
-			READLINE_POINT=${arg#* }
-			eval "${__promptus_widget_cmds[${arg%% *}]}"
+			# body: the widget's command, \x1f, the line; as bash runs it
+			# (bash_execute_unix_command: parse_and_execute)
+			READLINE_LINE=${body#*$'\x1f'}
+			READLINE_POINT=$arg
+			eval "${body%%$'\x1f'*}"
 			__promptus_send widget "$READLINE_POINT" "$READLINE_LINE"
 			;;
 		eof)
@@ -352,11 +361,12 @@ __promptus_unbind() {
 	__promptus_disabled=2
 }
 
-# the user's bind -x widgets keep their keys
+# the user's bind -x widgets keep their keys: bind -X lines ("keyseq"
+# "command", readline-escaped) bind the same with bind -x
 __promptus_bind_widgets() {
-	local i
-	for i in "${!__promptus_widget_keys[@]}"; do
-		bind -x "\"${__promptus_widget_keys[i]}\": ${__promptus_widget_cmds[i]}"
+	local l
+	for l in "${__promptus_widget_lines[@]}"; do
+		bind -x "$l"
 	done
 }
 
@@ -365,7 +375,7 @@ __promptus_init() {
 	((BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 1))) || return 0
 
 	# the user's bind -x widgets, before ours exist
-	__promptus_widget_keys=() __promptus_widget_cmds=()
+	__promptus_widget_lines=()
 	local __l __x
 	if ((BASH_VERSINFO[0] > 5 || BASH_VERSINFO[1] >= 3)); then
 		eval '__x=${ bind -X 2>/dev/null; }' # bash 5.3: no fork
@@ -373,10 +383,7 @@ __promptus_init() {
 		__x=$(bind -X 2>/dev/null)
 	fi
 	while IFS= read -r __l; do
-		[[ $__l ]] || continue
-		eval "set -- $__l" 2>/dev/null || continue
-		__promptus_widget_keys+=("$1")
-		__promptus_widget_cmds+=("$2")
+		[[ $__l ]] && __promptus_widget_lines+=("$__l")
 	done <<<"$__x"
 
 	# job control off while starting: the editor must be in bash's process
@@ -392,8 +399,7 @@ __promptus_init() {
 	exec {__promptus_in}<&"${__PROMPTUS[0]}" {__promptus_out}>&"${__PROMPTUS[1]}"
 
 	__promptus_send histfile "${HISTTIMEFORMAT+1}" "${HISTFILE-}"
-	__promptus_join $'\n' "${__promptus_widget_keys[@]}"
-	__promptus_send widgets "" "$__promptus_joined"
+	__promptus_send widgets "" "$__x"
 
 	__promptus_disabled=0 __promptus_cancelled=0 __promptus_cont=0
 	__promptus_compgen_v=0

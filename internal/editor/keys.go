@@ -3,6 +3,7 @@ package editor
 import (
 	"errors"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 
 	"promptus/internal/tty"
@@ -16,7 +17,12 @@ type Key struct {
 
 func lastByte(k Key) byte { return k.raw }
 
+// String names the key for bindings; the space key is SPC, so key sequences
+// can be named with space-separated key names.
 func (k Key) String() string {
+	if k.Rune == ' ' {
+		return "SPC"
+	}
 	if k.Rune != 0 {
 		return string(k.Rune)
 	}
@@ -187,13 +193,41 @@ func (s *bytesSource) ReadByteTimeout(int) (byte, bool, error) {
 // the key the editor decodes for the same bytes; ok is false if the
 // sequence is more than one key.
 func KeyFromSeq(seq string) (Key, bool) {
-	src := &bytesSource{b: seqBytes(seq)}
-	if len(src.b) == 0 {
+	ks := KeysFromSeq(seq)
+	if len(ks) != 1 {
 		return Key{}, false
 	}
-	k, err := decodeKey(src)
-	return k, err == nil && len(src.b) == 0
+	return ks[0], true
 }
+
+// KeysFromSeq converts a readline key sequence to the keys the editor
+// decodes for its bytes.
+func KeysFromSeq(seq string) []Key {
+	src := &bytesSource{b: seqBytes(seq)}
+	var ks []Key
+	for len(src.b) > 0 {
+		k, err := decodeKey(src)
+		if err != nil {
+			return nil
+		}
+		ks = append(ks, k)
+	}
+	return ks
+}
+
+// SeqName is the name of a key sequence: its keys' names joined by spaces.
+func SeqName(seq string) string {
+	ks := KeysFromSeq(seq)
+	names := make([]string, len(ks))
+	for i, k := range ks {
+		names[i] = k.String()
+	}
+	return strings.Join(names, " ")
+}
+
+// Untranslate returns the text of a readline-escaped string (\C-x, \e,
+// \\, \", octal, ...), as readline's rl_translate_keyseq reads it.
+func Untranslate(s string) string { return string(seqBytes(s)) }
 
 // seqBytes interprets readline's key sequence notation.
 func seqBytes(s string) []byte {

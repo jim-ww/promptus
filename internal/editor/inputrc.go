@@ -8,7 +8,7 @@ import (
 
 // Inputrc holds what the editor uses from readline's init file.
 type Inputrc struct {
-	Bindings   map[string]string // key → readline function name, or "\x00"+macro text
+	Bindings   map[string]string // key sequence (SeqName) → readline function name, or "\x00"+macro text
 	IgnoreCase bool              // completion-ignore-case
 }
 
@@ -108,11 +108,9 @@ func (rc *Inputrc) parse(data, dir string, vi bool, depth int) {
 		if !ok {
 			continue
 		}
-		k, ok := KeyFromSeq(key)
-		if !ok {
-			continue // multi-key sequences are not supported
+		if name := SeqName(key); name != "" {
+			rc.Bindings[name] = fn
 		}
-		rc.Bindings[k.String()] = fn
 	}
 }
 

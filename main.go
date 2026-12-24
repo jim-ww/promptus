@@ -65,7 +65,8 @@ type session struct {
 	vars           []string
 	pending        *history.Entry // accepted line, waiting for its exit status
 
-	widgetKeys map[string]int           // user bind -x widgets by key
+	widgetKeys map[string]int // user bind -x widgets: key sequence → index in widgetCmds
+	widgetCmds []string
 	inputrc    map[bool]*editor.Inputrc // by vi mode
 }
 
@@ -99,7 +100,7 @@ func runEditor() error {
 			s.histTimestamps = len(m.Args) > 0 && m.Args[0] == "1"
 			s.loadHistory()
 		case "widgets":
-			s.widgetKeys = parseWidgets(m.Body)
+			s.widgetKeys, s.widgetCmds = parseWidgets(m.Body)
 		case "cwd":
 			s.cwd = m.Body
 		case "path":
@@ -163,8 +164,9 @@ func (s *session) edit(m proto.Msg) error {
 		Compgen:   s.compgen,
 		AutoCD:    s.cmds.autocd,
 
-		Widgets:   s.widgetKeys,
-		RunWidget: s.runWidget,
+		Widgets:     s.widgetKeys,
+		RunWidget:   s.runWidget,
+		EditCommand: s.editCommand,
 
 		Theme:       editor.NewTheme(s.config),
 		Autosuggest: s.config["AUTOSUGGEST"] != "0",
@@ -238,21 +240,48 @@ func (s *session) request(kind string, f func(proto.Msg)) error {
 	return nil
 }
 
-// parseWidgets reads the keys of the user's bind -x widgets, one readline
-// key sequence per line; the line number identifies the widget.
-func parseWidgets(body string) map[string]int {
+// parseWidgets reads bind -X output: lines `"keyseq" "command"`, both
+// readline-escaped; the command is translated as readline does for a
+// binding with a whitespace separator (bashline.c bind_keyseq_to_unix_command).
+func parseWidgets(body string) (map[string]int, []string) {
 	keys := map[string]int{}
-	for i, seq := range splitLines(body) {
-		if k, ok := editor.KeyFromSeq(seq); ok {
-			keys[k.String()] = i
+	var cmds []string
+	for _, line := range splitLines(body) {
+		seq, rest, ok := quoted(line)
+		if !ok {
+			continue
+		}
+		cmd, _, ok := quoted(strings.TrimLeft(rest, " \t"))
+		if !ok {
+			continue
+		}
+		if name := editor.SeqName(seq); name != "" {
+			keys[name] = len(cmds)
+			cmds = append(cmds, editor.Untranslate(cmd))
 		}
 	}
-	return keys
+	return keys, cmds
+}
+
+// quoted splits a leading "..." (backslash escapes kept) from s.
+func quoted(s string) (string, string, bool) {
+	if !strings.HasPrefix(s, `"`) {
+		return "", "", false
+	}
+	for i := 1; i < len(s); i++ {
+		switch s[i] {
+		case '\\':
+			i++
+		case '"':
+			return s[1:i], s[i+1:], true
+		}
+	}
+	return "", "", false
 }
 
 // runWidget asks bash to run a user bind -x widget on the buffer.
 func (s *session) runWidget(i int, line string, point int) (string, int, error) {
-	s.conn.Send("widget", line, strconv.Itoa(i), strconv.Itoa(point))
+	s.conn.Send("widget", s.widgetCmds[i]+"\x1f"+line, strconv.Itoa(point))
 	if err := s.conn.Flush(); err != nil {
 		return "", 0, err
 	}
@@ -265,6 +294,34 @@ func (s *session) runWidget(i int, line string, point int) (string, int, error) 
 	}
 	p, _ := strconv.Atoi(m.Args[0])
 	return m.Body, p, nil
+}
+
+// editCommand has bash run the user's editor on text in a temporary file.
+func (s *session) editCommand(text string, vi bool) (string, bool) {
+	f, err := os.CreateTemp(runtimeDir(), "edit-*.bash")
+	if err != nil {
+		return "", false
+	}
+	defer os.Remove(f.Name())
+	_, err = f.WriteString(text + "\n")
+	f.Close()
+	if err != nil {
+		return "", false
+	}
+	mode := "emacs"
+	if vi {
+		mode = "vi"
+	}
+	s.conn.Send("editcmd", f.Name(), mode)
+	if err := s.conn.Flush(); err != nil {
+		return "", false
+	}
+	m, err := s.conn.Read()
+	if err != nil || m.Kind != "editcmd" || len(m.Args) == 0 || m.Args[0] != "0" {
+		return "", false
+	}
+	data, err := os.ReadFile(f.Name())
+	return string(data), err == nil
 }
 
 // programmable asks bash to run the completion spec for the request.

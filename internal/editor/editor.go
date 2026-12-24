@@ -32,6 +32,10 @@ type Shell struct {
 	Widgets   map[string]int
 	RunWidget func(i int, line string, point int) (string, int, error)
 
+	// EditCommand edits text in bash's $VISUAL/$EDITOR (vi or emacs by
+	// default); false if the editor failed
+	EditCommand func(text string, vi bool) (string, bool)
+
 	// programmable completion (bash `complete` specs), run in bash
 	WordBreaks   string
 	Programmable func(complete.Request) (complete.Result, error)
@@ -51,13 +55,16 @@ type Editor struct {
 	ghost       string
 	menu        *menu
 	search      *search
+	keyseq      []string        // keys of a multi-key sequence read so far
+	prefixes    map[string]bool // proper prefixes of bound key sequences
 	cols, rows  int
 	cursorRow   int // cursor row relative to the prompt row
 
-	vi       viState
-	yank     []rune // last killed or yanked text
-	undo     []snapshot
-	inserted bool // last key inserted text (consecutive inserts are one undo step)
+	vi         viState
+	yank       []rune // last killed or yanked text
+	undo       []snapshot
+	inserted   bool // last key inserted text (consecutive inserts are one undo step)
+	selfInsert bool // the current key inserted itself
 
 	// history search (Up/Down)
 	histQuery   []rune
@@ -115,6 +122,16 @@ func (e *Editor) Edit(sh Shell, prompt, line string, point int, key string) (str
 	e.vi = viState{}
 	e.undo = e.undo[:0]
 	e.inserted = false
+	e.keyseq = nil
+	e.prefixes = map[string]bool{}
+	for _, m := range []map[string]string{defaultKeymap, sh.Bindings} {
+		for seq := range m {
+			e.addPrefixes(seq)
+		}
+	}
+	for seq := range sh.Widgets {
+		e.addPrefixes(seq)
+	}
 	e.cursorRow = 0
 	e.cols, e.rows = e.tty.Size()
 
@@ -169,8 +186,9 @@ func (e *Editor) done(r result) (string, Outcome, string, error) {
 // handle processes a key, recording an undo step when it changes the buffer.
 func (e *Editor) handle(k Key) result {
 	before := snapshot{append([]rune{}, e.buf...), e.pos}
+	e.selfInsert = false
 	r := e.dispatch(k)
-	isInsert := k.Rune != 0 && e.search == nil && !e.vi.normal
+	isInsert := e.selfInsert
 	if k.Name != "C-_" && !(e.vi.normal && k.Rune == 'u') && string(before.buf) != string(e.buf) {
 		if !isInsert || !e.inserted {
 			e.undo = append(e.undo, before)
@@ -192,6 +210,27 @@ func (e *Editor) dispatch(k Key) result {
 	if k.Name == "resize" {
 		e.cols, e.rows = e.tty.Size()
 		return resNone
+	}
+	if e.search == nil && e.menu == nil && !e.vi.normal {
+		seq := strings.Join(append(e.keyseq, k.String()), " ")
+		if e.prefixes[seq] {
+			e.keyseq = append(e.keyseq, k.String())
+			return resNone
+		}
+		if len(e.keyseq) > 0 {
+			prev := strings.Join(e.keyseq, " ")
+			e.keyseq = nil
+			switch {
+			case e.bound(seq):
+				return e.runSeq(seq)
+			case e.bound(prev): // the shorter binding, then the key on its own
+				if r := e.runSeq(prev); r != resNone {
+					return r
+				}
+				return e.dispatch(k)
+			}
+			return resNone // unbound sequence: dropped, as readline does
+		}
 	}
 	if i, ok := e.sh.Widgets[k.String()]; ok && e.sh.RunWidget != nil {
 		e.runWidget(i)
@@ -247,6 +286,7 @@ func (e *Editor) handleEmacs(k Key) result {
 		return actions[name](e)
 	case k.Rune != 0:
 		e.insert(k.Rune)
+		e.selfInsert = true
 	}
 	return resNone
 }
@@ -263,6 +303,69 @@ func unmeta(rest string) Key {
 		return Key{Name: "tab"}
 	}
 	return Key{Name: rest}
+}
+
+func (e *Editor) addPrefixes(seq string) {
+	for i := 0; i < len(seq); i++ {
+		if seq[i] == ' ' {
+			e.prefixes[seq[:i]] = true
+		}
+	}
+}
+
+func (e *Editor) bound(seq string) bool {
+	if _, ok := e.sh.Widgets[seq]; ok {
+		return true
+	}
+	_, ok := e.bindingSeq(seq)
+	return ok
+}
+
+// runSeq runs what a key sequence is bound to.
+func (e *Editor) runSeq(seq string) result {
+	if i, ok := e.sh.Widgets[seq]; ok && e.sh.RunWidget != nil {
+		e.runWidget(i)
+		return resNone
+	}
+	name, _ := e.bindingSeq(seq)
+	switch {
+	case strings.HasPrefix(name, "\x00"):
+		e.insert([]rune(name[1:])...)
+	case actions[name] != nil:
+		return actions[name](e)
+	}
+	return resNone
+}
+
+func (e *Editor) bindingSeq(seq string) (string, bool) {
+	if name, ok := e.sh.Bindings[seq]; ok {
+		return name, true
+	}
+	name, ok := defaultKeymap[seq]
+	return name, ok
+}
+
+// editAndExecute edits the line in the user's editor and runs the result,
+// as readline's edit-and-execute-command (bash: fc -e "${VISUAL:-${EDITOR:-emacs}}")
+// does. If the editor fails, an empty line is accepted.
+func (e *Editor) editAndExecute() result {
+	if e.sh.EditCommand == nil {
+		return resNone
+	}
+	e.menu, e.search = nil, nil
+	e.finish()
+	e.tty.Restore()
+	text, ok := e.sh.EditCommand(string(e.buf), e.sh.Vi)
+	e.tty.Raw()
+	e.cols, e.rows = e.tty.Size()
+	if !ok {
+		text = ""
+	}
+	e.buf = []rune(strings.TrimRight(text, "\n"))
+	e.pos = len(e.buf)
+	e.ghost = ""
+	e.render()
+	return resAccept
 }
 
 // binding is the readline function (or "\x00"+macro) bound to k: the user's

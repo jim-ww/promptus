@@ -236,3 +236,19 @@ complete -E -F _ew`})
 	s.keys("C-u", "Tab")
 	s.waitLast("$ empty-_EmptycmD_")
 }
+
+func TestKeySequences(t *testing.T) {
+	s := start(t, opts{
+		inputrc: `"\C-x\C-t": "echo seq"` + "\n",
+		before:  `bind -x '"\C-x\C-w": READLINE_LINE+=" widget"; READLINE_POINT=${#READLINE_LINE}'; unset VISUAL; EDITOR='sed -i s/foo/bar/'`,
+	})
+	s.typ("x") // editing
+	s.keys("C-u", "C-x", "C-t")
+	s.waitLast("$ echo seq")
+	s.keys("C-x", "C-w")
+	s.waitLast("$ echo seq widget")
+	s.keys("C-u")
+	s.typ("echo foo")
+	s.keys("C-x", "C-e")
+	s.waitFor("$ echo bar\nbar\n$")
+}

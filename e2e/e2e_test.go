@@ -107,6 +107,11 @@ eval "$(%q init bash)"
 	cmd := "exec env -i " + shellQuote(env...) + " bash --noprofile --rcfile " + shellQuote(rcfile) + " -i"
 	s.tmux("-f", "/dev/null", "new-session", "-d", "-x", "80", "-y", "24", "-c", s.Dir, cmd)
 	t.Cleanup(func() {
+		if t.Failed() {
+			if log, err := os.ReadFile(filepath.Join(root, "log")); err == nil && len(log) > 0 {
+				t.Logf("promptus log:\n%s", log)
+			}
+		}
 		exec.Command("tmux", "-S", s.sock, "kill-server").Run()
 		for i := 0; i < 50 && os.RemoveAll(root) != nil; i++ {
 			time.Sleep(20 * time.Millisecond)
@@ -151,9 +156,9 @@ func (s *term) typ(text string) {
 
 // screen is the visible screen without trailing blank lines.
 func (s *term) screen() string {
-	out, err := exec.Command("tmux", "-S", s.sock, "capture-pane", "-p").Output()
+	out, err := exec.Command("tmux", "-S", s.sock, "capture-pane", "-p").CombinedOutput()
 	if err != nil {
-		return ""
+		return "(no screen: " + strings.TrimSpace(string(out)) + ")"
 	}
 	return strings.TrimRight(string(out), "\n ")
 }

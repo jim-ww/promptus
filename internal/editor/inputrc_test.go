@@ -37,12 +37,33 @@ set keymap vi-command
 		"M-p":     "\x00echo macro",
 		"C-k":     "unix-line-discard",
 		"C-o":     "accept-suggestion",
+		"C-x C-e": "edit-and-execute-command",
 	}
 	if !reflect.DeepEqual(rc.Bindings, want) {
 		t.Errorf("bindings:\n got  %q\n want %q", rc.Bindings, want)
 	}
 	if !rc.IgnoreCase {
 		t.Error("completion-ignore-case not set")
+	}
+}
+
+func TestKeySequences(t *testing.T) {
+	e := &Editor{buf: []rune("echo hello"), pos: 10}
+	e.sh.Bindings = map[string]string{"C-x a": "\x00AA", "C-x": "\x00X", "M-x b c": "\x00BC"}
+	e.prefixes = map[string]bool{}
+	for seq := range e.sh.Bindings {
+		e.addPrefixes(seq)
+	}
+	for seq := range defaultKeymap {
+		e.addPrefixes(seq)
+	}
+	for _, k := range keys("<C-x>a<C-x>z<M-x>bc<M-x>q!<C-x><C-u>") {
+		e.handle(k)
+	}
+	// C-x a: macro; C-x z: C-x's macro, then z; M-x b c: macro; M-x q:
+	// unbound, dropped; C-x C-u: undo of the last insert (the "!")
+	if got := string(e.buf); got != "echo helloAAXzBC" {
+		t.Errorf("got %q", got)
 	}
 }
 
