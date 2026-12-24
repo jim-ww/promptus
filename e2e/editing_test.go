@@ -1,0 +1,204 @@
+package e2e
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestRunAndOverlay(t *testing.T) {
+	s := start(t, opts{})
+	s.run("echo hello")
+	s.waitFor("$ echo hello\nhello\n$")
+}
+
+func TestSuggestion(t *testing.T) {
+	s := start(t, opts{})
+	s.run("echo suggested")
+	s.clear()
+	s.typ("echo s")
+	s.waitLast("$ echo suggested")
+	if x, _ := s.cursor(); x != 8 {
+		t.Errorf("cursor at %d, want 8 (before the ghost text)", x)
+	}
+	s.keys("Right", "Enter")
+	s.waitFor("$ echo suggested\nsuggested\n$")
+}
+
+func TestTabListsDirectory(t *testing.T) {
+	s := start(t, opts{})
+	for _, f := range []string{"alpha.txt", "beta.txt"} {
+		os.WriteFile(filepath.Join(s.Dir, f), nil, 0o600)
+	}
+	os.Mkdir(filepath.Join(s.Dir, "sub"), 0o700)
+	s.typ("cat ")
+	s.keys("Tab")
+	s.waitFor("alpha.txt")
+	s.waitFor("sub/")
+	s.typ("b")
+	s.keys("Tab")
+	s.waitLast("$ cat beta.txt")
+}
+
+func TestAutocd(t *testing.T) {
+	s := start(t, opts{})
+	os.Mkdir(filepath.Join(s.Dir, "sub"), 0o700)
+	s.run("sub")
+	s.run("pwd")
+	s.waitFor(filepath.Join(s.Dir, "sub") + "\n$")
+}
+
+func TestHistoryUp(t *testing.T) {
+	s := start(t, opts{history: "echo from-bash-history\n"})
+	s.run("echo one")
+	s.run("echo two")
+	s.clear()
+	s.keys("Up")
+	s.waitLast("$ clear")
+	s.keys("Up")
+	s.waitLast("$ echo two")
+	s.keys("Down", "C-u")
+	s.typ("bash-hist")
+	s.keys("Up")
+	s.waitLast("$ echo from-bash-history")
+}
+
+func TestHistorySearch(t *testing.T) {
+	s := start(t, opts{})
+	s.run("echo nix build")
+	s.run("echo go test")
+	s.clear()
+	s.keys("C-r")
+	s.waitFor("history ❯")
+	s.typ("nix bdd")
+	s.keys("C-h") // ctrl+backspace in tmux
+	s.waitFor("history ❯ nix  ")
+	s.typ("bld")
+	s.keys("Left", "Left")
+	s.typ("ui")
+	s.waitFor("history ❯ nix build")
+	s.keys("C-a", "C-k")
+	s.typ("go")
+	s.keys("Enter")
+	s.waitLast("$ echo go test")
+	s.keys("C-u", "C-r")
+	s.typ("zzz")
+	s.keys("Escape")
+	s.waitLast("$")
+}
+
+func TestCtrlC(t *testing.T) {
+	s := start(t, opts{})
+	s.typ("echo abandoned")
+	s.keys("C-c")
+	s.waitFor("$ echo abandoned^C\n$")
+	s.run("echo after")
+	s.waitFor("^C\n$ echo after\nafter\n$")
+}
+
+func TestCtrlDExits(t *testing.T) {
+	s := start(t, opts{})
+	s.run("false")
+	s.keys("C-d")
+	s.wait("shell exit", func(string) bool {
+		return s.tmuxFails("has-session")
+	})
+}
+
+func (s *term) tmuxFails(args ...string) bool {
+	return runQuiet("tmux", append([]string{"-S", s.sock}, args...)...) != nil
+}
+
+func TestContinuationLine(t *testing.T) {
+	s := start(t, opts{})
+	s.typ(`echo "a`)
+	s.keys("Enter")
+	s.waitLast(">")
+	s.typ(`b"`)
+	s.keys("Enter")
+	s.waitFor("$ echo \"a\n> b\"\na\nb\n$")
+	s.clear()
+	s.keys("Up", "Up")
+	s.waitFor("$ echo \"a\nb\"") // one history entry
+}
+
+func TestCtrlCInContinuation(t *testing.T) {
+	s := start(t, opts{})
+	s.typ(`echo "a`)
+	s.keys("Enter")
+	s.waitLast(">")
+	s.typ("xx")
+	s.keys("C-c")
+	s.waitFor("> xx^C\n$")
+	s.run("echo after")
+	s.waitFor("> xx^C\n$ echo after\nafter\n$")
+}
+
+func TestInputrc(t *testing.T) {
+	s := start(t, opts{inputrc: `"\e[5D": backward-word
+"\C-o": accept-suggestion
+"\ep": "echo macro"
+`})
+	s.typ("echo abc")
+	s.keys("Left")
+	if x, _ := s.cursor(); x != 9 {
+		t.Errorf("Left: cursor at %d, want 9", x)
+	}
+	s.keys("C-e", "C-u", "M-p")
+	s.waitLast("$ echo macro")
+	s.keys("Enter")
+	s.waitLast("$")
+	s.typ("echo m")
+	s.keys("C-o")
+	s.waitLast("$ echo macro")
+}
+
+func TestTerminalReplyDropped(t *testing.T) {
+	s := start(t, opts{})
+	s.run(`printf '\e[18t'`)
+	s.waitLast("$")
+}
+
+func TestProgrammableCompletion(t *testing.T) {
+	s := start(t, opts{before: `_fruit() { COMPREPLY=($(compgen -W "apple apricot banana" -- "$2")); }
+complete -F _fruit fruit`})
+	s.typ("fruit a")
+	s.keys("Tab")
+	s.waitFor("apple")
+	s.waitFor("apricot")
+	s.waitFor("$ fruit ap\n") // the common prefix
+	s.typ("p")
+	s.keys("Tab")
+	s.waitLast("$ fruit apple")
+}
+
+func TestUserWidget(t *testing.T) {
+	s := start(t, opts{before: `bind -x '"\C-t": READLINE_LINE+=" widget"; READLINE_POINT=${#READLINE_LINE}'`})
+	s.typ("echo")
+	s.keys("C-t")
+	s.waitLast("$ echo widget")
+	s.keys("Enter")
+	s.waitFor("\nwidget\n$")
+}
+
+func TestViMode(t *testing.T) {
+	s := start(t, opts{before: "set -o vi"})
+	s.typ("echo one two")
+	s.keys("Escape")
+	s.typ("bdw")
+	s.waitLast("$ echo one")
+	s.typ("0wcwhi")
+	s.keys("Escape", "Enter")
+	s.waitFor("\nhi\n$")
+}
+
+func TestSyntaxColors(t *testing.T) {
+	s := start(t, opts{})
+	s.typ("echo x | nosuchcommand")
+	s.waitLast("$ echo x | nosuchcommand")
+	out := s.tmux("capture-pane", "-p", "-e")
+	if !strings.Contains(out, "\x1b[32mecho") || !strings.Contains(out, "\x1b[31mnosuchcommand") {
+		t.Errorf("colors missing:\n%q", out)
+	}
+}
