@@ -62,6 +62,12 @@ __promptus_precmd() {
 	fi
 	__promptus_cont=0
 	__promptus_ps0=
+	# bind -x widgets bound since (after the init line, e.g. fzf's)
+	if ((!__promptus_disabled)); then
+		local x
+		__promptus_capture x bind -X
+		[[ $x == "$__promptus_bindx" ]] || __promptus_set_widgets "$x"
+	fi
 	return "$st"
 }
 
@@ -413,6 +419,18 @@ __promptus_bind_macros() {
 	done
 }
 
+# the user's bind -x widgets from bind -X output, ours left out; the editor
+# forwards their keys while editing
+__promptus_set_widgets() { # bind -X output
+	local l
+	__promptus_bindx=$1 __promptus_widget_lines=()
+	while IFS= read -r l; do
+		[[ $l && $l != '"\C-x\C-_'* ]] && __promptus_widget_lines+=("$l")
+	done <<<"$1"
+	__promptus_join $'\n' "${__promptus_widget_lines[@]}"
+	__promptus_send widgets "" "$__promptus_joined"
+}
+
 # the user's bind -x widgets keep their keys: bind -X lines ("keyseq"
 # "command", readline-escaped) bind the same with bind -x
 __promptus_bind_widgets() {
@@ -436,9 +454,6 @@ __promptus_init() {
 	__promptus_widget_lines=() __promptus_macros=()
 	local __l __x __m __km
 	__promptus_capture __x bind -X
-	while IFS= read -r __l; do
-		[[ $__l ]] && __promptus_widget_lines+=("$__l")
-	done <<<"$__x"
 	for __km in emacs vi-insert; do
 		__promptus_capture __l bind -m "$__km" -s
 		while IFS= read -r __m; do
@@ -475,7 +490,7 @@ __promptus_init() {
 	exec {__promptus_in}<&"${__PROMPTUS[0]}" {__promptus_out}>&"${__PROMPTUS[1]}"
 
 	__promptus_send histfile "${HISTTIMEFORMAT+1}" "${HISTFILE-}"
-	__promptus_send widgets "" "$__x"
+	__promptus_set_widgets "$__x"
 	__promptus_join $'\n' "${__promptus_macros[@]}"
 	__promptus_send macros "" "$__promptus_joined"
 	__promptus_send keymapfile "" "$kmfile"
@@ -499,6 +514,7 @@ __promptus_init() {
 		bind -m "$km" -f @KEYS_FILE@
 	done
 	__promptus_bind_widgets
+	__promptus_capture __promptus_bindx bind -X
 }
 
 __promptus_init

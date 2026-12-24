@@ -285,3 +285,15 @@ func TestUserBindingOfTakenOverKey(t *testing.T) {
 	s.typ("echo !! x")
 	s.waitLast("$ echo echo hi x")
 }
+
+func TestWidgetBoundAfterInit(t *testing.T) {
+	s := start(t, opts{after: `bind -x '"\C-t": READLINE_LINE+=" late"; READLINE_POINT=${#READLINE_LINE}'`})
+	s.typ("echo")
+	s.keys("C-t")
+	s.waitLast("$ echo late")
+	s.keys("C-u")
+	s.run(`bind -x '"\C-g": READLINE_LINE+=" later"; READLINE_POINT=${#READLINE_LINE}'`)
+	s.typ("echo")
+	s.keys("C-g")
+	s.waitLast("$ echo later")
+}
