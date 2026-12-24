@@ -175,6 +175,9 @@ func (s *session) edit(m proto.Msg) error {
 		WordBreaks:   s.breaks,
 		Programmable: s.programmable,
 	}
+	if cont {
+		sh.Programmable = nil // bash uses compspecs only at PS1
+	}
 	line, out, ps0, err := s.ed.Edit(sh, s.prompt, m.Body, point, key)
 	if err != nil {
 		log.Print(err)
