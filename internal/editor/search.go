@@ -137,16 +137,17 @@ func (s *search) lines(cols, maxRows int, th *Theme) ([]string, int) {
 	now := time.Now().Unix()
 	for i := s.scroll; i < s.scroll+visible && i < len(s.results); i++ {
 		r := s.results[i]
-		out = append(out, resultLine(r, age(now, s.entries[r.Index].Time), cols, i == s.sel, th))
+		pos := s.index.Positions(s.last, r)
+		out = append(out, resultLine(r, pos, age(now, s.entries[r.Index].Time), cols, i == s.sel, th))
 	}
 	return out, cursor
 }
 
 // resultLine shows an entry on one row: a marker on the selected one, matched
 // characters emphasized, newlines as ↵, its age at the right.
-func resultLine(r fuzzy.Result, age string, cols int, selected bool, th *Theme) string {
+func resultLine(r fuzzy.Result, pos []int, age string, cols int, selected bool, th *Theme) string {
 	matched := map[int]bool{}
-	for _, p := range r.Pos {
+	for _, p := range pos {
 		matched[p] = true
 	}
 	var b strings.Builder

@@ -79,3 +79,13 @@ func TestRanking(t *testing.T) {
 		}
 	}
 }
+
+func BenchmarkStart100k(b *testing.B) {
+	texts := make([]string, 100_000)
+	for i := range texts {
+		texts[i] = fmt.Sprintf("git commit -m 'change number %d'", i)
+	}
+	for b.Loop() {
+		NewIndex(texts).Filter("")
+	}
+}
