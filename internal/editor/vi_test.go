@@ -51,11 +51,26 @@ func TestVi(t *testing.T) {
 		{"a.b c", 5, "<esc>0dW", "c", 0},
 		{"a.b c", 5, "<esc>0dw", ".b c", 0},
 		{"one two", 7, "<esc>0cc", "", 0},
-		{"echo hello world", 16, "<M-b>dw", "echo hello ", 10}, // Esc typed fast before b
+		{"echo hello world", 16, "<M-b>dw", "echo hello ", 10},    // Esc typed fast before b
+		{"one two three", 13, "<esc>0dw.", "three", 0},            // redo
+		{"a b c d e", 9, "<esc>0x..", " c d e", 0},                // redo x
+		{"one two three", 13, "<esc>0cwX<esc>w.", "X X three", 2}, // redo a change with insertion
+		{"aaaa bbbb", 9, "<esc>0x3.", " bbbb", 0},                 // redo with a new count
+		{"f(a(b)c)", 8, "<esc>0%", "f(a(b)c)", 7},                 // match
+		{"f(a(b)c)", 8, "<esc>0f(%", "f(a(b)c)", 7},
+		{"f(a(b)c)", 8, "<esc>0d%", "", 0},
+		{"f(a(b)c)", 8, "<esc>0ld%", "f", 0},
+		{"abcdef", 6, "<esc>4|", "abcdef", 3},                   // column
+		{"abcdef", 6, "<esc>0Rxy<esc>", "xycdef", 1},            // replace mode
+		{"abcdef", 6, "<esc>0Rxy<backspace><esc>", "xbcdef", 0}, // backspace restores
+		{"abc", 3, "<esc>0dwU", "abc", 2},                       // revert-line
+		{"one two", 7, "<esc>0wYP", "one twotwo", 6},            // Y yanks to the end
+		{"abcdef", 6, "<esc>0lmb$d`b", "af", 1},                 // marks
 		{"echo hello world", 16, "<M-C-h>", "echo hello world", 14},
 	}
 	for _, tt := range tests {
 		e := &Editor{sh: Shell{Vi: true}, buf: []rune(tt.start), pos: tt.pos}
+		e.origLine, e.origPos = []rune(tt.start), tt.pos
 		for _, k := range keys(tt.input) {
 			e.handle(k)
 		}

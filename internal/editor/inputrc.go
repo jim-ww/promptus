@@ -43,6 +43,23 @@ func FromBash(keymap, vars string, vi bool) Inputrc {
 	return rc
 }
 
+// ParseKeymap reads bind -p and bind -s output into key (SeqName) →
+// function or "\x00"+macro.
+func ParseKeymap(text string) map[string]string {
+	m := map[string]string{}
+	for _, line := range strings.Split(text, "\n") {
+		if line == "" || line[0] != '"' {
+			continue
+		}
+		if key, fn, ok := parseBinding(line); ok {
+			if name := SeqName(key); name != "" {
+				m[name] = fn
+			}
+		}
+	}
+	return m
+}
+
 // ParseBinding splits a binding line: `"keyseq": function` or a macro,
 // returned as "\x00"+text.
 func ParseBinding(line string) (key, fn string, ok bool) { return parseBinding(line) }

@@ -72,6 +72,7 @@ type session struct {
 	keymaps    map[string]string        // bash's readline keymaps (bind -p, bind -s) by name
 	macros     []string                 // the user's macros at init: keymap \x1f bind -s line
 	rlvars     string                   // bash's readline variables (bind -v)
+	viCmd      map[string]string        // parsed vi-command keymap
 }
 
 func runEditor() error {
@@ -182,6 +183,7 @@ func (s *session) edit(m proto.Msg) error {
 		Autosuggest: s.config["AUTOSUGGEST"] != "0",
 		Vi:          vi,
 		Bindings:    rc.Bindings,
+		ViBindings:  s.viBindings(),
 		IgnoreCase:  rc.IgnoreCase,
 
 		WordBreaks:   s.breaks,
@@ -270,6 +272,17 @@ func (s *session) loadKeymap(vi bool) editor.Inputrc {
 	return rc
 }
 
+// viBindings is bash's vi-command keymap, nil if not known.
+func (s *session) viBindings() map[string]string {
+	if text, ok := s.keymaps["vi-command"]; ok && text != "" {
+		if s.viCmd == nil {
+			s.viCmd = editor.ParseKeymap(text)
+		}
+		return s.viCmd
+	}
+	return nil
+}
+
 // readKeymaps reads the file the glue's background subshell writes: bind
 // -p and bind -s for emacs, then vi-insert, then bind -v, separated by
 // marker lines. It waits up to 300 ms for the subshell to finish.
@@ -292,9 +305,10 @@ func (s *session) readKeymaps() {
 		return
 	}
 	emacs, rest, _ := strings.Cut(data, "#promptus vi-insert\n")
-	vi, rest, _ := strings.Cut(rest, "#promptus vars\n")
+	vi, rest, _ := strings.Cut(rest, "#promptus vi-command\n")
+	vicmd, rest, _ := strings.Cut(rest, "#promptus vars\n")
 	s.rlvars, _, _ = strings.Cut(rest, "#promptus end\n")
-	s.keymaps["emacs"], s.keymaps["vi-insert"] = emacs, vi
+	s.keymaps["emacs"], s.keymaps["vi-insert"], s.keymaps["vi-command"] = emacs, vi, vicmd
 }
 
 // request asks the glue for state while it waits in the widget.

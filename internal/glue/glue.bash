@@ -485,6 +485,8 @@ __promptus_init() {
 		echo '#promptus vi-insert'
 		bind -m vi-insert -p
 		bind -m vi-insert -s
+		echo '#promptus vi-command'
+		bind -m vi-command -p
 		echo '#promptus vars'
 		bind -v
 		echo '#promptus end'

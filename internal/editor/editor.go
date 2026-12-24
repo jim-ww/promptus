@@ -24,6 +24,7 @@ type Shell struct {
 	Theme       Theme
 	Autosuggest bool
 	Vi          bool              // bash's editing mode is vi
+	ViBindings  map[string]string // bash's vi-command keymap: key → readline function
 	Bindings    map[string]string // inputrc: key → readline function or "\x00"+macro
 	IgnoreCase  bool              // inputrc completion-ignore-case
 
@@ -223,6 +224,10 @@ func (e *Editor) handle(k Key) result {
 	e.selfInsert, e.thisKill, e.thisFn = false, false, ""
 	r := e.dispatch(k)
 	e.lastKill, e.lastFn = e.thisKill, e.thisFn
+	// a vi change is complete when back in command mode with nothing pending
+	if v := &e.vi; v.rec != nil && v.normal && v.op == 0 && v.waitChar == 0 && e.macroDepth == 0 {
+		v.lastChange, v.rec = v.rec, nil
+	}
 	isInsert := e.selfInsert
 	if k.Name != "C-_" && !(e.vi.normal && k.Rune == 'u') && string(before.buf) != string(e.buf) {
 		if !isInsert || !e.inserted {
@@ -300,6 +305,20 @@ func (e *Editor) dispatch(k Key) result {
 	if e.sh.Vi {
 		if e.vi.normal {
 			return e.viKey(k)
+		}
+		if e.vi.rec != nil { // insert mode of a change, for redo
+			e.vi.rec = append(e.vi.rec, k)
+		}
+		if e.vi.replace && k.Name == "backspace" { // R: restore what was replaced
+			if e.pos > 0 {
+				e.pos--
+				if e.pos < len(e.vi.replOrig) {
+					e.buf[e.pos] = e.vi.replOrig[e.pos]
+				} else {
+					e.buf = append(e.buf[:e.pos], e.buf[e.pos+1:]...)
+				}
+			}
+			return resNone
 		}
 		if k.Name == "esc" {
 			e.viEnterNormal()

@@ -321,3 +321,17 @@ func TestDebugTrapNotRunForEditing(t *testing.T) {
 		t.Errorf("DEBUG trap ran for the editor:\n%s", sc)
 	}
 }
+
+func TestViCommandKeymapFromBash(t *testing.T) {
+	// a user binding in the vi-command keymap: x moves left instead of deleting
+	s := start(t, opts{before: "set -o vi; bind -m vi-command '\"x\": backward-char'"})
+	s.typ("echo abc")
+	s.keys("Escape")
+	s.typ("xxD")
+	s.waitLast("$ echo")
+	s.typ("a")
+	s.typ("def")
+	s.keys("Escape")
+	s.typ("0dw.")
+	s.waitLast("$")
+}
