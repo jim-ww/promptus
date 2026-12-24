@@ -8,11 +8,11 @@
 package history
 
 import (
-	"bufio"
 	"bytes"
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -29,14 +29,23 @@ type History struct {
 	path    string
 	offset  int64 // bytes of path already read
 	entries []Entry
-	index   map[string]int // cmd → position in entries
+	index   map[string]int    // cmd → position in entries
+	sorted  []string          // distinct commands, sorted, for prefix lookups
+	cwds    map[string]string // interned directories
+	byCwd   map[string][]int  // positions in entries by directory, oldest first
 
-	storeLines int             // entries read from the store
-	storeCmds  map[string]bool // distinct commands in the store
+	storeLines int // entries in the store file
+
+	cache suggestion // last Suggest result
+}
+
+type suggestion struct {
+	prefix, cwd, result string
+	valid               bool
 }
 
 func New(path string) *History {
-	return &History{path: path, index: map[string]int{}, storeCmds: map[string]bool{}}
+	return &History{path: path, index: map[string]int{}, cwds: map[string]string{}, byCwd: map[string][]int{}}
 }
 
 // LoadBash imports bash's history file; its entries are older than the
@@ -95,24 +104,37 @@ func (h *History) Refresh() {
 	if _, err := f.Seek(h.offset, io.SeekStart); err != nil {
 		return
 	}
-	r := bufio.NewReader(f)
-	for {
-		line, err := r.ReadString('\n')
-		if err != nil {
-			break // partial last line is read again next time
-		}
-		h.offset += int64(len(line))
-		if e, ok := parse(strings.TrimSuffix(line, "\n")); ok {
+	b, err := io.ReadAll(f)
+	if err != nil {
+		return
+	}
+	// entries are substrings of one string: no allocation per line
+	data := string(b[:bytes.LastIndexByte(b, '\n')+1]) // a partial last line is read again next time
+	h.offset += int64(len(data))
+	if h.index == nil || len(h.index) == 0 {
+		n := strings.Count(data, "\n")
+		h.index = make(map[string]int, n)
+		h.entries = make([]Entry, 0, n)
+	}
+	for len(data) > 0 {
+		i := strings.IndexByte(data, '\n')
+		line := data[:i]
+		data = data[i+1:]
+		h.storeLines++
+		if e, ok := parse(line); ok {
+			if c, ok := h.cwds[e.Cwd]; ok {
+				e.Cwd = c
+			} else {
+				h.cwds[e.Cwd] = e.Cwd
+			}
 			h.add(e)
-			h.storeLines++
-			h.storeCmds[e.Cmd] = true
 		}
 	}
 }
 
 // NeedsCompact reports whether the store has accumulated many duplicates.
 func (h *History) NeedsCompact() bool {
-	return h.storeLines > 2*len(h.storeCmds)+1000
+	return h.storeLines > 2*len(h.index)+1000
 }
 
 // Compact rewrites the store keeping only the newest occurrence of each
@@ -154,7 +176,7 @@ func (h *History) Compact() error {
 			return err
 		}
 		h.offset = int64(len(out))
-		h.storeLines = len(h.storeCmds)
+		h.storeLines = bytes.Count(out, []byte{'\n'})
 		return nil
 	}
 }
@@ -201,7 +223,6 @@ func (h *History) Append(e Entry) error {
 	}
 	h.offset += int64(len(line))
 	h.storeLines++
-	h.storeCmds[e.Cmd] = true
 	return nil
 }
 
@@ -213,15 +234,29 @@ func (h *History) Remove(cmd string) {
 	if i, ok := h.index[cmd]; ok {
 		h.entries[i].Cmd = ""
 		delete(h.index, cmd)
+		if h.sorted != nil {
+			j := sort.SearchStrings(h.sorted, cmd)
+			h.sorted = append(h.sorted[:j], h.sorted[j+1:]...)
+		}
+		h.cache.valid = false
 	}
 }
 
 // add keeps only the newest occurrence of a command.
 func (h *History) add(e Entry) {
+	h.cache.valid = false
 	if i, ok := h.index[e.Cmd]; ok {
 		h.entries[i].Cmd = "" // tombstone
+	} else if h.sorted != nil {
+		j := sort.SearchStrings(h.sorted, e.Cmd)
+		h.sorted = append(h.sorted, "")
+		copy(h.sorted[j+1:], h.sorted[j:])
+		h.sorted[j] = e.Cmd
 	}
 	h.index[e.Cmd] = len(h.entries)
+	if e.Cwd != "" {
+		h.byCwd[e.Cwd] = append(h.byCwd[e.Cwd], len(h.entries))
+	}
 	h.entries = append(h.entries, e)
 	if len(h.entries) > 2*len(h.index)+1024 {
 		h.compact()
@@ -230,13 +265,29 @@ func (h *History) add(e Entry) {
 
 func (h *History) compact() {
 	out := h.entries[:0]
+	clear(h.byCwd)
 	for _, e := range h.entries {
 		if e.Cmd != "" {
 			h.index[e.Cmd] = len(out)
+			if e.Cwd != "" {
+				h.byCwd[e.Cwd] = append(h.byCwd[e.Cwd], len(out))
+			}
 			out = append(out, e)
 		}
 	}
 	h.entries = out
+}
+
+// Prepare builds the prefix index; done by the first Suggest otherwise.
+func (h *History) Prepare() {
+	if h.sorted != nil {
+		return
+	}
+	h.sorted = make([]string, 0, len(h.index))
+	for c := range h.index {
+		h.sorted = append(h.sorted, c)
+	}
+	sort.Strings(h.sorted)
 }
 
 // Suggest returns the best history entry starting with prefix: the newest one
@@ -246,23 +297,79 @@ func (h *History) Suggest(prefix, cwd string) (string, bool) {
 	if prefix == "" {
 		return "", false
 	}
+	// a longer prefix that the previous result still matches has the same
+	// result: it is the newest among fewer candidates
+	c := &h.cache
+	if c.valid && c.cwd == cwd && strings.HasPrefix(prefix, c.prefix) &&
+		(c.result == "" || strings.HasPrefix(c.result, prefix) && len(c.result) > len(prefix)) {
+		return c.result, c.result != ""
+	}
+	r := h.suggest(prefix, cwd)
+	*c = suggestion{prefix, cwd, r, true}
+	return r, r != ""
+}
+
+func (h *History) suggest(prefix, cwd string) string {
+	h.Prepare()
+	lo := sort.SearchStrings(h.sorted, prefix)
+	if lo < len(h.sorted) && h.sorted[lo] == prefix {
+		lo++
+	}
+	hi := lo + sort.Search(len(h.sorted)-lo, func(i int) bool { return !strings.HasPrefix(h.sorted[lo+i], prefix) })
+	usable := func(e *Entry) bool {
+		return e.Cmd != "" && len(e.Cmd) > len(prefix) && strings.HasPrefix(e.Cmd, prefix) &&
+			e.Status != 127 && pathsExist(e.Cmd, cwd)
+	}
 	var any string
-	for i := len(h.entries) - 1; i >= 0; i-- {
-		e := &h.entries[i]
-		if e.Cmd == "" || len(e.Cmd) <= len(prefix) || !strings.HasPrefix(e.Cmd, prefix) || e.Status == 127 {
-			continue
+	if hi-lo <= 512 {
+		// few candidates: check them newest first
+		pos := make([]int, 0, hi-lo)
+		for _, cmd := range h.sorted[lo:hi] {
+			pos = append(pos, h.index[cmd])
 		}
-		if !pathsExist(e.Cmd, cwd) {
-			continue
+		sort.Sort(sort.Reverse(sort.IntSlice(pos)))
+		for _, i := range pos {
+			e := &h.entries[i]
+			if e.Status == 127 || !pathsExist(e.Cmd, cwd) {
+				continue
+			}
+			if e.Cwd == cwd {
+				return e.Cmd
+			}
+			if any == "" {
+				any = e.Cmd
+			}
 		}
-		if e.Cwd == cwd {
-			return e.Cmd, true
-		}
-		if any == "" {
-			any = e.Cmd
+		return any
+	}
+	// many: one is found soon scanning from the newest
+	in := h.byCwd[cwd]
+	for j := len(in) - 1; j >= 0; j-- {
+		if e := &h.entries[in[j]]; usable(e) {
+			return e.Cmd
 		}
 	}
-	return any, any != ""
+	for i := len(h.entries) - 1; i >= 0; i-- {
+		if e := &h.entries[i]; usable(e) {
+			return e.Cmd
+		}
+	}
+	return ""
+}
+
+// Older returns the newest entry containing query (and not equal to it) that
+// is older than position from, and its position; from -1 starts at the
+// newest. ok is false when there is none.
+func (h *History) Older(query string, from int) (cmd string, pos int, ok bool) {
+	if from < 0 || from > len(h.entries) {
+		from = len(h.entries)
+	}
+	for i := from - 1; i >= 0; i-- {
+		if e := &h.entries[i]; e.Cmd != "" && e.Cmd != query && strings.Contains(e.Cmd, query) {
+			return e.Cmd, i, true
+		}
+	}
+	return "", 0, false
 }
 
 // Search returns history entries containing query, newest first.
@@ -318,16 +425,20 @@ func format(e Entry) string {
 }
 
 func parse(line string) (Entry, bool) {
-	f := strings.SplitN(line, "\t", 4)
-	if len(f) != 4 {
-		return Entry{}, false
+	var f [3]string
+	for i := range f {
+		j := strings.IndexByte(line, '\t')
+		if j < 0 {
+			return Entry{}, false
+		}
+		f[i], line = line[:j], line[j+1:]
 	}
 	t, err1 := strconv.ParseInt(f[0], 10, 64)
 	st, err2 := strconv.Atoi(f[1])
 	if err1 != nil || err2 != nil {
 		return Entry{}, false
 	}
-	return Entry{Time: t, Status: st, Cwd: unescape(f[2]), Cmd: unescape(f[3])}, true
+	return Entry{Time: t, Status: st, Cwd: unescape(f[2]), Cmd: unescape(line)}, true
 }
 
 var escaper = strings.NewReplacer(`\`, `\\`, "\t", `\t`, "\n", `\n`)

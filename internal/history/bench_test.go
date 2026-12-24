@@ -1,0 +1,49 @@
+package history
+
+import (
+	"fmt"
+	"math/rand"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+var benchWords = strings.Fields("git status commit -m ls -la cd docs go test ./... nix build grep -rn TODO internal echo hello make docker run kubectl get pods")
+
+// benchStore writes a store of n entries in a few directories.
+func benchStore(b *testing.B, n int) string {
+	r := rand.New(rand.NewSource(1))
+	var sb strings.Builder
+	for i := 0; i < n; i++ {
+		var w []string
+		for j := 0; j < 1+r.Intn(6); j++ {
+			w = append(w, benchWords[r.Intn(len(benchWords))])
+		}
+		fmt.Fprintf(&sb, "%d\t0\t/home/u/p%d\t%s %d\n", 1790000000+i, r.Intn(20), strings.Join(w, " "), i)
+	}
+	path := filepath.Join(b.TempDir(), "history")
+	os.WriteFile(path, []byte(sb.String()), 0o600)
+	return path
+}
+
+func BenchmarkLoad100k(b *testing.B) {
+	path := benchStore(b, 100000)
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		New(path).Refresh()
+	}
+}
+
+func BenchmarkSuggest100k(b *testing.B) {
+	h := New(benchStore(b, 100000))
+	h.Refresh()
+	for _, q := range []string{"g", "git st", "nomatch", "ls -la docs", "make 9"} {
+		b.Run(q, func(b *testing.B) {
+			for i := 0; i < b.N; i++ {
+				h.cache.valid = false
+				h.Suggest(q, "/elsewhere")
+			}
+		})
+	}
+}

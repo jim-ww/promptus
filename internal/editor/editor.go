@@ -61,6 +61,7 @@ type Editor struct {
 	// history search (Up/Down)
 	histQuery   []rune
 	histMatches []string
+	histScan    int // position in history of the last match; 0: no older ones, -1: none yet
 	histIdx     int
 }
 
@@ -372,9 +373,17 @@ func (e *Editor) historyMove(dir int) {
 			return
 		}
 		e.histQuery = append([]rune{}, e.buf...)
-		e.histMatches = e.hist.Search(string(e.buf))
+		e.histMatches, e.histScan = e.histMatches[:0], -1
 	}
 	i := e.histIdx + dir
+	if i >= len(e.histMatches) && e.histScan != 0 { // find the next older match
+		if cmd, pos, ok := e.hist.Older(string(e.histQuery), e.histScan); ok {
+			e.histMatches = append(e.histMatches, cmd)
+			e.histScan = pos
+		} else {
+			e.histScan = 0
+		}
+	}
 	switch {
 	case i >= len(e.histMatches):
 		return
