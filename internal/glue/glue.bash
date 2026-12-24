@@ -273,6 +273,7 @@ __promptus_unbind() {
 	bind '"\e[B": next-history'
 	bind '"\eOB": next-history'
 	bind '"\t": complete'
+	bind '"\C-r": reverse-search-history'
 	__promptus_disabled=2
 }
 
@@ -306,6 +307,7 @@ __promptus_init() {
 	bind -x '"\C-x\C-_U": __promptus_edit up "$_"'
 	bind -x '"\C-x\C-_D": __promptus_edit down "$_"'
 	bind -x '"\C-x\C-_T": __promptus_edit tab "$_"'
+	bind -x '"\C-x\C-_R": __promptus_edit C-r "$_"'
 	bind -f @KEYS_FILE@
 }
 

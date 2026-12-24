@@ -36,6 +36,7 @@ type Editor struct {
 	pos         int
 	ghost       string
 	menu        *menu
+	search      *search
 	cols, rows  int
 	cursorRow   int // cursor row relative to the prompt row
 
@@ -73,6 +74,7 @@ func (e *Editor) Edit(sh Shell, prompt, line string, point int, key string) (str
 	e.buf = []rune(line)
 	e.pos = min(max(point, 0), len(e.buf))
 	e.menu = nil
+	e.search = nil
 	e.histIdx = -1
 	e.cursorRow = 0
 	e.cols, e.rows = e.tty.Size()
@@ -115,6 +117,10 @@ func (e *Editor) done(r result) (string, bool, string, error) {
 }
 
 func (e *Editor) handle(k Key) result {
+	if e.search != nil {
+		e.searchKey(k)
+		return resNone
+	}
 	if k.Name != "up" && k.Name != "down" {
 		e.histIdx = -1
 	}
@@ -135,6 +141,8 @@ func (e *Editor) handle(k Key) result {
 		return resCancel
 	case "tab":
 		e.complete()
+	case "C-r":
+		e.startSearch()
 	case "up", "C-p":
 		e.historyMove(1)
 	case "down", "C-n":
@@ -206,7 +214,7 @@ func (e *Editor) replace(start, end int, s []rune) {
 // suggest updates the ghost text: shown only with the cursor at the end.
 func (e *Editor) suggest() {
 	e.ghost = ""
-	if e.menu != nil || e.pos != len(e.buf) || len(e.buf) == 0 {
+	if e.menu != nil || e.search != nil || e.pos != len(e.buf) || len(e.buf) == 0 {
 		return
 	}
 	if s, ok := e.hist.Suggest(string(e.buf), e.sh.Cwd); ok {

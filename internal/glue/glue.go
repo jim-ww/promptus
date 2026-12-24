@@ -20,6 +20,7 @@ const (
 	seqUp     = `\C-x\C-_U` // bind -x __promptus_edit up
 	seqDown   = `\C-x\C-_D` // bind -x __promptus_edit down
 	seqTab    = `\C-x\C-_T` // bind -x __promptus_edit tab
+	seqSearch = `\C-x\C-_R` // bind -x __promptus_edit C-r
 )
 
 // Bash returns the glue script for the editor binary at exe. The key
@@ -71,6 +72,7 @@ func inputrc() string {
 		{[]string{`\e[A`, `\eOA`}, seqUp},
 		{[]string{`\e[B`, `\eOB`}, seqDown},
 		{[]string{`\t`}, seqTab},
+		{[]string{`\C-r`}, seqSearch},
 	} {
 		for _, key := range k.keys {
 			b.WriteString(`"` + key + `": "` + k.seq + seqAccept + `"` + "\n")

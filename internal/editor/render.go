@@ -114,28 +114,44 @@ func (e *Editor) render() {
 	l := e.content(e.ghost)
 	out.WriteString(l.out.String())
 	out.WriteString("\x1b[K")
+	var below []string
+	belowCursor, belowCol := -1, 0
+	maxRows := max(e.rows-l.rows()-1, 3)
+	switch {
+	case e.search != nil:
+		below, belowCol = e.search.lines(e.cols, maxRows)
+		belowCursor = 0
+	case e.menu != nil:
+		below = e.menu.lines(e.cols, maxRows)
+	}
 	last := l.row
 	fresh := l.col == 0 && l.row > 0 // after an exact wrap: at the start of an empty row
-	if e.menu != nil {
-		for i, line := range e.menu.lines(e.cols, max(e.rows-l.rows()-1, 3)) {
-			if !fresh || i > 0 {
-				out.WriteString("\r\n")
-				last++
-			}
-			out.WriteString(line)
-			out.WriteString("\x1b[0m\x1b[K")
+	firstBelow := last + 1
+	if fresh {
+		firstBelow = last
+	}
+	for i, line := range below {
+		if !fresh || i > 0 {
+			out.WriteString("\r\n")
+			last++
 		}
+		out.WriteString(line)
+		out.WriteString("\x1b[0m\x1b[K")
 	}
 	out.WriteString("\x1b[J")
 
 	// back to the cursor
-	out.WriteString(up(last - l.cursorRow))
+	row, col := l.cursorRow, l.cursorCol
+	if belowCursor >= 0 && len(below) > 0 {
+		row, col = firstBelow+belowCursor, belowCol
+	}
+	out.WriteString(up(last - row))
 	out.WriteString("\r")
-	if l.cursorCol > 0 {
-		out.WriteString("\x1b[" + strconv.Itoa(l.cursorCol) + "C")
+	if col > 0 {
+		out.WriteString("\x1b[" + strconv.Itoa(col) + "C")
 	}
 	out.WriteString("\x1b[?25h")
-	e.cursorRow = l.cursorRow
+	e.cursorRow = row
 	e.tty.Write([]byte(out.String()))
 }
 
