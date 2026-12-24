@@ -6,53 +6,105 @@ import (
 	"strings"
 )
 
-// Inputrc holds what the editor uses from readline's init file.
+// Inputrc holds the editor's key bindings and readline settings.
 type Inputrc struct {
 	Bindings   map[string]string // key sequence (SeqName) → readline function name, or "\x00"+macro text
 	IgnoreCase bool              // completion-ignore-case
 }
 
-// LoadInputrc reads readline's init file like readline does: $INPUTRC,
-// else ~/.inputrc, else /etc/inputrc. vi is the editing mode, for $if mode=.
-func LoadInputrc(vi bool) Inputrc {
+// FromBash builds the bindings from bash's own view of a readline keymap
+// (bind -p and bind -s output) and its variables (bind -v), then adds the
+// editor-only bindings of the init file ($if promptus).
+func FromBash(keymap, vars string, vi bool) Inputrc {
 	rc := Inputrc{Bindings: map[string]string{}}
-	path := os.Getenv("INPUTRC")
-	if path == "" {
-		home, _ := os.UserHomeDir()
-		path = filepath.Join(home, ".inputrc")
-		if _, err := os.Stat(path); err != nil {
-			path = "/etc/inputrc"
+	for _, line := range strings.Split(keymap, "\n") {
+		if line == "" || line[0] != '"' {
+			continue // comments: unbound functions
+		}
+		key, fn, ok := parseBinding(line)
+		if !ok || strings.HasPrefix(fn, "\x00\x18\x1f") {
+			continue // promptus' own macros (\C-x\C-_...)
+		}
+		if name := SeqName(key); name != "" {
+			rc.Bindings[name] = fn
 		}
 	}
-	rc.read(path, vi, 0)
+	for _, line := range strings.Split(vars, "\n") {
+		if f := strings.Fields(line); len(f) == 3 && f[0] == "set" && f[1] == "completion-ignore-case" {
+			rc.IgnoreCase = f[2] == "on"
+		}
+	}
+	own := Inputrc{Bindings: map[string]string{}, IgnoreCase: rc.IgnoreCase}
+	own.read(inputrcPath(), vi, 0, true)
+	for k, v := range own.Bindings {
+		rc.Bindings[k] = v
+	}
+	rc.IgnoreCase = own.IgnoreCase
 	return rc
 }
 
-func (rc *Inputrc) read(path string, vi bool, depth int) {
+// ParseBinding splits a binding line: `"keyseq": function` or a macro,
+// returned as "\x00"+text.
+func ParseBinding(line string) (key, fn string, ok bool) { return parseBinding(line) }
+
+// LoadInputrc reads readline's init file like readline does, for when
+// bash's keymaps are not known.
+func LoadInputrc(vi bool) Inputrc {
+	rc := Inputrc{Bindings: map[string]string{}}
+	rc.read(inputrcPath(), vi, 0, false)
+	return rc
+}
+
+// inputrcPath: $INPUTRC, else ~/.inputrc, else /etc/inputrc.
+func inputrcPath() string {
+	if p := os.Getenv("INPUTRC"); p != "" {
+		return p
+	}
+	home, _ := os.UserHomeDir()
+	if p := filepath.Join(home, ".inputrc"); fileExists(p) {
+		return p
+	}
+	return "/etc/inputrc"
+}
+
+func fileExists(p string) bool {
+	_, err := os.Stat(p)
+	return err == nil
+}
+
+func (rc *Inputrc) read(path string, vi bool, depth int, onlyOwn bool) {
 	data, err := os.ReadFile(path)
 	if err != nil || depth > 8 {
 		return
 	}
-	rc.parse(string(data), filepath.Dir(path), vi, depth)
+	rc.parse(string(data), filepath.Dir(path), vi, depth, onlyOwn)
 }
 
 // parse handles key bindings, set, and $if/$else/$endif/$include. Only
 // bindings for the emacs and vi-insert keymaps apply (the editor's insert
-// mode); vi-command bindings are ignored.
-func (rc *Inputrc) parse(data, dir string, vi bool, depth int) {
+// mode); vi-command bindings are ignored. onlyOwn: only what is inside
+// $if promptus (bash's readline has the rest).
+func (rc *Inputrc) parse(data, dir string, vi bool, depth int, onlyOwn bool) {
 	keymap := "emacs"
 	if vi {
 		keymap = "vi-insert"
 	}
-	type cond struct{ active, taken bool }
+	type cond struct{ active, taken, own bool }
 	var stack []cond
-	active := func() bool {
+	// conditions hold; and inside $if promptus
+	conds := func() (bool, bool) {
+		own := false
 		for _, c := range stack {
 			if !c.active {
-				return false
+				return false, false
 			}
+			own = own || c.own
 		}
-		return true
+		return true, own
+	}
+	active := func() bool {
+		ok, own := conds()
+		return ok && (own || !onlyOwn)
 	}
 	for _, line := range strings.Split(data, "\n") {
 		line = strings.TrimSpace(line)
@@ -63,8 +115,9 @@ func (rc *Inputrc) parse(data, dir string, vi bool, depth int) {
 			f := strings.Fields(line)
 			switch f[0] {
 			case "$if":
-				ok := evalCond(strings.TrimSpace(strings.TrimPrefix(line, "$if")), vi)
-				stack = append(stack, cond{active: ok, taken: ok})
+				c := strings.TrimSpace(strings.TrimPrefix(line, "$if"))
+				ok := evalCond(c, vi)
+				stack = append(stack, cond{active: ok, taken: ok, own: strings.EqualFold(c, "promptus")})
 			case "$else":
 				if n := len(stack); n > 0 {
 					stack[n-1].active = !stack[n-1].taken
@@ -74,17 +127,17 @@ func (rc *Inputrc) parse(data, dir string, vi bool, depth int) {
 					stack = stack[:n-1]
 				}
 			case "$include":
-				if active() && len(f) > 1 {
+				if ok, own := conds(); ok && len(f) > 1 {
 					p := expandTilde(f[1])
 					if !filepath.IsAbs(p) {
 						p = filepath.Join(dir, p)
 					}
-					rc.read(p, vi, depth+1)
+					rc.read(p, vi, depth+1, onlyOwn && !own)
 				}
 			}
 			continue
 		}
-		if !active() {
+		if ok, _ := conds(); !ok {
 			continue
 		}
 		if strings.HasPrefix(line, "set ") {
@@ -92,13 +145,18 @@ func (rc *Inputrc) parse(data, dir string, vi bool, depth int) {
 			if len(f) >= 3 {
 				switch strings.ToLower(f[1]) {
 				case "completion-ignore-case":
-					rc.IgnoreCase = strings.EqualFold(f[2], "on")
+					if active() {
+						rc.IgnoreCase = strings.EqualFold(f[2], "on")
+					}
 				case "keymap":
 					keymap = f[2]
 				case "editing-mode":
 					keymap = map[string]string{"vi": "vi-insert", "emacs": "emacs"}[f[2]]
 				}
 			}
+			continue
+		}
+		if !active() {
 			continue
 		}
 		if keymap != "emacs" && keymap != "vi-insert" && keymap != "vi" {

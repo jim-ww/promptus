@@ -99,12 +99,12 @@ func (e *Editor) searchKey(k Key) {
 			s.sel++
 			s.preview(e)
 		}
-	case queryEdits[name] || strings.HasPrefix(name, "\x00") || name == "" && k.Rune != 0:
+	case queryEdits[name] || strings.HasPrefix(name, "\x00") || (name == "" || name == "self-insert") && k.Rune != 0:
 		e.buf, s.query = s.query, e.buf
 		e.pos, s.qpos = s.qpos, e.pos
 		e.ghost = ""
 		switch {
-		case name == "":
+		case name == "" || name == "self-insert":
 			e.insert(k.Rune)
 		case strings.HasPrefix(name, "\x00"):
 			e.insert([]rune(name[1:])...)

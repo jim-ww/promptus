@@ -29,7 +29,7 @@ set keymap vi-command
 "x": backward-char
 `
 	rc := Inputrc{Bindings: map[string]string{}}
-	rc.parse(src, "/", false, 0)
+	rc.parse(src, "/", false, 0, false)
 	want := map[string]string{
 		"C-right": "forward-word",
 		"C-u":     "kill-whole-line",
@@ -44,6 +44,40 @@ set keymap vi-command
 	}
 	if !rc.IgnoreCase {
 		t.Error("completion-ignore-case not set")
+	}
+}
+
+func TestInputrcOnlyOwn(t *testing.T) {
+	src := `
+"\C-a": end-of-line
+$if promptus
+"\C-o": accept-suggestion
+$endif
+set keymap vi-command
+$if promptus
+"x": backward-char
+$endif
+`
+	rc := Inputrc{Bindings: map[string]string{}}
+	rc.parse(src, "/", false, 0, true)
+	if want := map[string]string{"C-o": "accept-suggestion"}; !reflect.DeepEqual(rc.Bindings, want) {
+		t.Errorf("got %q, want %q", rc.Bindings, want)
+	}
+}
+
+func TestFromBash(t *testing.T) {
+	t.Setenv("INPUTRC", "/nonexistent")
+	keymap := `# abort (not bound)
+"\C-a": beginning-of-line
+"\e[1;5D": backward-word
+"\C-x\C-e": edit-and-execute-command
+"\C-xp": "PATH=\\\"x\\\""
+`
+	rc := FromBash(keymap, "set completion-ignore-case on\nset bell-style none\n", false)
+	want := map[string]string{"C-a": "beginning-of-line", "C-left": "backward-word",
+		"C-x C-e": "edit-and-execute-command", "C-x p": "\x00PATH=\\\"x\\\""}
+	if !reflect.DeepEqual(rc.Bindings, want) || !rc.IgnoreCase {
+		t.Errorf("got %q %v, want %q", rc.Bindings, rc.IgnoreCase, want)
 	}
 }
 

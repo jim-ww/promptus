@@ -90,8 +90,11 @@ func init() {
 			return resNone
 		},
 		"edit-and-execute-command": (*Editor).editAndExecute,
-		"accept-suggestion":        func(e *Editor) result { e.acceptGhost(false); return resNone },
-		"accept-suggestion-word":   func(e *Editor) result { e.acceptGhost(true); return resNone },
+		// vi-insert names of the same functions
+		"vi-unix-word-rubout":    func(e *Editor) result { return actions["unix-word-rubout"](e) },
+		"vi-eof-maybe":           func(e *Editor) result { return e.deleteChar() },
+		"accept-suggestion":      func(e *Editor) result { e.acceptGhost(false); return resNone },
+		"accept-suggestion-word": func(e *Editor) result { e.acceptGhost(true); return resNone },
 	}
 }
 

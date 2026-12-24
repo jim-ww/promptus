@@ -239,11 +239,10 @@ complete -E -F _ew`})
 
 func TestKeySequences(t *testing.T) {
 	s := start(t, opts{
-		inputrc: `"\C-x\C-t": "echo seq"` + "\n",
+		inputrc: `"\C-x\C-t": "echo seq"` + "\n" + `"\C-xp": "\C-a\C-kprintf ok\n"` + "\n",
 		before:  `bind -x '"\C-x\C-w": READLINE_LINE+=" widget"; READLINE_POINT=${#READLINE_LINE}'; unset VISUAL; EDITOR='sed -i s/foo/bar/'`,
 	})
-	s.typ("x") // editing
-	s.keys("C-u", "C-x", "C-t")
+	s.keys("C-x", "C-t") // a macro at an empty prompt, where readline has the keys
 	s.waitLast("$ echo seq")
 	s.keys("C-x", "C-w")
 	s.waitLast("$ echo seq widget")
@@ -251,4 +250,7 @@ func TestKeySequences(t *testing.T) {
 	s.typ("echo foo")
 	s.keys("C-x", "C-e")
 	s.waitFor("$ echo bar\nbar\n$")
+	s.typ("junk")
+	s.keys("C-x", "p") // a macro with editing keys and Enter
+	s.waitFor("\nok$")
 }

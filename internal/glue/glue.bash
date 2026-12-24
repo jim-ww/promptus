@@ -31,6 +31,20 @@ __promptus_send_edit() { # status key
 		"${#READLINE_LINE}" "$point" "$1" "$mode" "${2:--}" "$__promptus_cont" "$READLINE_LINE" >&"$__promptus_out"
 }
 
+# bash's readline keymap for the editing mode and readline's variables, at
+# the first edit in that mode (bind -p takes ~3 ms)
+__promptus_send_keymap() {
+	local km=emacs p s v
+	[[ -o vi ]] && km=vi-insert
+	[[ ${__promptus_keymaps[$km]-} ]] && return
+	__promptus_keymaps[$km]=1
+	__promptus_capture p bind -m "$km" -p
+	__promptus_capture s bind -m "$km" -s
+	__promptus_capture v bind -v
+	__promptus_send rlvars "" "$v"
+	__promptus_send keymap "$km" "$p"$'\n'"$s"
+}
+
 __promptus_join() { # separator words...
 	local IFS=$1
 	shift
@@ -268,6 +282,7 @@ __promptus_edit() { # key lastarg
 		__promptus_disable
 		return
 	fi
+	__promptus_send_keymap
 	__promptus_send_edit "$st" "$1" 2>/dev/null || { __promptus_disable; __promptus_cmds=; return; }
 	while __promptus_recv; do
 		case $kind in
@@ -344,7 +359,7 @@ __promptus_disable() {
 }
 
 __promptus_unbind() {
-	local k km
+	local k km m
 	for km in emacs vi-insert; do
 		for k in "${__promptus_keys[@]}"; do
 			bind -m "$km" "\"$k\": self-insert"
@@ -357,8 +372,28 @@ __promptus_unbind() {
 	done
 	bind -m emacs '"\C-r": reverse-search-history'
 	bind -m vi-insert '"\C-r": reverse-search-history'
+	for m in "${__promptus_macros[@]}"; do
+		bind -m "${m%%$'\x1f'*}" "${m#*$'\x1f'}"
+	done
 	__promptus_bind_widgets
 	__promptus_disabled=2
+}
+
+# The user's macros start the editor, which runs them: readline would feed
+# their text through the keymap, where every printable key starts the
+# editor. Macro N (bind -s order, emacs before vi-insert) becomes key
+# "macro:N".
+__promptus_bind_macros() {
+	local m km line i=0 id a=abcdefghijklmnopqrstuvwxyz
+	for m in "${__promptus_macros[@]}"; do
+		km=${m%%$'\x1f'*} line=${m#*$'\x1f'}
+		id=${a:i / 26 % 26:1}${a:i % 26:1}
+		if [[ $line =~ ^\"((\\.|[^\"\\])*)\" ]]; then
+			bind -m "$km" "\"${BASH_REMATCH[1]}\": \"\\C-x\\C-_M$id\\C-x\\C-_a\""
+			bind -m "$km" -x "\"\\C-x\\C-_M$id\": __promptus_edit macro:$i \"\$_\""
+		fi
+		((i++))
+	done
 }
 
 # the user's bind -x widgets keep their keys: bind -X lines ("keyseq"
@@ -374,17 +409,25 @@ __promptus_init() {
 	[[ $- == *i* && -t 0 && -t 1 ]] || return 0
 	((BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 1))) || return 0
 
-	# the user's bind -x widgets, before ours exist
-	__promptus_widget_lines=()
-	local __l __x
+	# readline state before ours exists: the user's bind -x widgets and
+	# macros
 	if ((BASH_VERSINFO[0] > 5 || BASH_VERSINFO[1] >= 3)); then
-		eval '__x=${ bind -X 2>/dev/null; }' # bash 5.3: no fork
+		eval '__promptus_capture() { local -n __c=$1; shift; __c=${ "$@" 2>/dev/null; }; }' # no fork
 	else
-		__x=$(bind -X 2>/dev/null)
+		__promptus_capture() { local -n __c=$1; shift; __c=$("$@" 2>/dev/null); }
 	fi
+	__promptus_widget_lines=() __promptus_macros=()
+	local __l __x __m __km
+	__promptus_capture __x bind -X
 	while IFS= read -r __l; do
 		[[ $__l ]] && __promptus_widget_lines+=("$__l")
 	done <<<"$__x"
+	for __km in emacs vi-insert; do
+		__promptus_capture __l bind -m "$__km" -s
+		while IFS= read -r __m; do
+			[[ $__m == '"'* ]] && __promptus_macros+=("$__km"$'\x1f'"$__m")
+		done <<<"$__l"
+	done
 
 	# job control off while starting: the editor must be in bash's process
 	# group to read the terminal
@@ -400,6 +443,9 @@ __promptus_init() {
 
 	__promptus_send histfile "${HISTTIMEFORMAT+1}" "${HISTFILE-}"
 	__promptus_send widgets "" "$__x"
+	__promptus_join $'\n' "${__promptus_macros[@]}"
+	__promptus_send macros "" "$__promptus_joined"
+	declare -gA __promptus_keymaps=()
 
 	__promptus_disabled=0 __promptus_cancelled=0 __promptus_cont=0
 	__promptus_compgen_v=0
@@ -408,6 +454,7 @@ __promptus_init() {
 	PROMPT_COMMAND=(${PROMPT_COMMAND[@]+"${PROMPT_COMMAND[@]}"} __promptus_precmd)
 	PS0='${__promptus_ps0}'$PS0
 
+	__promptus_bind_macros
 	__promptus_keys=(@KEYS@)
 	local km
 	for km in emacs vi-insert; do

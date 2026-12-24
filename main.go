@@ -68,6 +68,9 @@ type session struct {
 	widgetKeys map[string]int // user bind -x widgets: key sequence → index in widgetCmds
 	widgetCmds []string
 	inputrc    map[bool]*editor.Inputrc // by vi mode
+	keymaps    map[string]string        // bash's readline keymaps (bind -p, bind -s) by name
+	macros     []string                 // the user's macros at init: keymap \x1f bind -s line
+	rlvars     string                   // bash's readline variables (bind -v)
 }
 
 func runEditor() error {
@@ -99,6 +102,19 @@ func runEditor() error {
 			s.histfile = m.Body
 			s.histTimestamps = len(m.Args) > 0 && m.Args[0] == "1"
 			s.loadHistory()
+		case "keymap": // at init
+			if s.keymaps == nil {
+				s.keymaps = map[string]string{}
+			}
+			if len(m.Args) > 0 {
+				s.keymaps[m.Args[0]] = m.Body
+				s.inputrc = nil
+			}
+		case "rlvars":
+			s.rlvars = m.Body
+			s.inputrc = nil
+		case "macros": // at init
+			s.macros = splitLines(m.Body)
 		case "widgets":
 			s.widgetKeys, s.widgetCmds = parseWidgets(m.Body)
 		case "cwd":
@@ -152,7 +168,7 @@ func (s *session) edit(m proto.Msg) error {
 		if s.inputrc == nil {
 			s.inputrc = map[bool]*editor.Inputrc{}
 		}
-		r := editor.LoadInputrc(vi)
+		r := s.loadKeymap(vi)
 		rc = &r
 		s.inputrc[vi] = rc
 	}
@@ -222,6 +238,36 @@ func (s *session) loadHistory() {
 		}
 		s.hist.Prepare()
 	}()
+}
+
+// loadKeymap builds the editor's bindings from bash's readline keymap for
+// the editing mode. The glue rebound the user's macros in readline to start
+// the editor with "macro:N" as the key, N counting the macros at init (bind
+// -s order, emacs before vi-insert); those keys run the same macros here.
+func (s *session) loadKeymap(vi bool) editor.Inputrc {
+	km := "emacs"
+	if vi {
+		km = "vi-insert"
+	}
+	text, ok := s.keymaps[km]
+	if !ok {
+		return editor.LoadInputrc(vi)
+	}
+	var mine []string
+	for _, m := range s.macros {
+		if k, line, _ := strings.Cut(m, "\x1f"); k == km {
+			mine = append(mine, line)
+		}
+	}
+	rc := editor.FromBash(text+"\n"+strings.Join(mine, "\n"), s.rlvars, vi)
+	for i, m := range s.macros {
+		if k, line, _ := strings.Cut(m, "\x1f"); k == km {
+			if _, fn, ok := editor.ParseBinding(line); ok {
+				rc.Bindings["macro:"+strconv.Itoa(i)] = fn
+			}
+		}
+	}
+	return rc
 }
 
 // request asks the glue for state while it waits in the widget.

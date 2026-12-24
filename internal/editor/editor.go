@@ -65,6 +65,7 @@ type Editor struct {
 	undo       []snapshot
 	inserted   bool // last key inserted text (consecutive inserts are one undo step)
 	selfInsert bool // the current key inserted itself
+	macroDepth int
 
 	// history search (Up/Down)
 	histQuery   []rune
@@ -278,17 +279,58 @@ func (e *Editor) handleEmacs(k Key) result {
 	case k.Name == "C-d" && len(e.buf) == 0:
 		return resEOF
 	}
-	name, ok := e.binding(k)
+	name, _ := e.binding(k)
+	return e.run(name, k)
+}
+
+// run performs what key k (or a key sequence, then k is zero) is bound to:
+// a readline function, or a macro, whose text is read as keys as readline
+// does. Unbound printable keys insert themselves.
+func (e *Editor) run(name string, k Key) result {
 	switch {
-	case ok && strings.HasPrefix(name, "\x00"): // macro: its text is inserted
-		e.insert([]rune(name[1:])...)
-	case ok && actions[name] != nil:
+	case strings.HasPrefix(name, "\x00"):
+		return e.runMacro(name[1:])
+	case name == "self-insert" || name == "":
+		if r := keyRune(k); r != 0 && (name != "" || k.Rune != 0) {
+			e.insert(r)
+			e.selfInsert = true
+		}
+	case actions[name] != nil:
 		return actions[name](e)
-	case k.Rune != 0:
-		e.insert(k.Rune)
-		e.selfInsert = true
 	}
 	return resNone
+}
+
+// runMacro reads a macro's text as keys.
+func (e *Editor) runMacro(text string) result {
+	if e.macroDepth > 8 { // a macro that runs itself
+		return resNone
+	}
+	e.macroDepth++
+	defer func() { e.macroDepth-- }()
+	src := &bytesSource{b: []byte(text)}
+	for len(src.b) > 0 {
+		k, err := decodeKey(src)
+		if err != nil {
+			break
+		}
+		if r := e.dispatch(k); r != resNone {
+			return r
+		}
+	}
+	return resNone
+}
+
+// keyRune is the character a key inserts: printable ones, and control
+// characters (readline's vi-insert keymap inserts some).
+func keyRune(k Key) rune {
+	if k.Rune != 0 {
+		return k.Rune
+	}
+	if c, ok := strings.CutPrefix(k.Name, "C-"); ok && len(c) == 1 && c[0] >= 'a' && c[0] <= 'z' {
+		return rune(c[0] - 'a' + 1)
+	}
+	return 0
 }
 
 // unmeta is the key named rest ("b", "C-m", "backspace") as decoded alone.
@@ -328,13 +370,7 @@ func (e *Editor) runSeq(seq string) result {
 		return resNone
 	}
 	name, _ := e.bindingSeq(seq)
-	switch {
-	case strings.HasPrefix(name, "\x00"):
-		e.insert([]rune(name[1:])...)
-	case actions[name] != nil:
-		return actions[name](e)
-	}
-	return resNone
+	return e.run(name, Key{})
 }
 
 func (e *Editor) bindingSeq(seq string) (string, bool) {
