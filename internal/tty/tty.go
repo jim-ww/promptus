@@ -21,6 +21,7 @@ type TTY struct {
 	saved   *unix.Termios
 	pending []byte
 	wake    [2]int // self-pipe written on SIGWINCH
+	erase   byte   // the tty's erase character: what Backspace sends
 }
 
 func Open() (*TTY, error) {
@@ -50,6 +51,7 @@ func (t *TTY) Raw() error {
 	}
 	saved := *cur
 	t.saved = &saved
+	t.erase = cur.Cc[unix.VERASE]
 	t.drainWake() // resizes while not editing do not matter
 	raw := *cur
 	raw.Iflag &^= unix.ICRNL | unix.INLCR | unix.IGNCR | unix.IXON
@@ -77,6 +79,28 @@ func (t *TTY) Size() (cols, rows int) {
 }
 
 func (t *TTY) Write(b []byte) (int, error) { return t.f.Write(b) }
+
+// Erase is the byte the Backspace key sends (the tty's VERASE).
+func (t *TTY) Erase() byte { return t.erase }
+
+// ReadAvailable returns the bytes that arrive within timeoutMs, without
+// waiting longer once input stops.
+func (t *TTY) ReadAvailable(timeoutMs int) []byte {
+	var out []byte
+	for {
+		b, ok, err := t.ReadByteTimeout(timeoutMs)
+		if err != nil || !ok {
+			return out
+		}
+		out = append(out, b)
+		timeoutMs = 0
+	}
+}
+
+// Unread puts bytes back in front of the input.
+func (t *TTY) Unread(b []byte) {
+	t.pending = append(append([]byte{}, b...), t.pending...)
+}
 
 // ReadByteTimeout returns the next input byte, waiting at most timeoutMs
 // (negative: forever). ok is false on timeout; err is ErrResize when the

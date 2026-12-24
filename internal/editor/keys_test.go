@@ -32,3 +32,21 @@ func TestKeyFromSeq(t *testing.T) {
 		t.Error("two-key sequence accepted")
 	}
 }
+
+func TestReplyTail(t *testing.T) {
+	for s, want := range map[string]bool{
+		"39;158t":                    true, // window size, after readline ate ESC[8;
+		"12;80t":                     true,
+		"?62;22c":                    true, // device attributes
+		"24;1R":                      true, // cursor position
+		"11;rgb:1e1e/1e1e/1e1e\x1b\\": true, // OSC color
+		"10;rgb:ffff/ffff/ffff\x07":   true,
+		"123":                        false,
+		"1 2":                        false,
+		"5t":                         false,
+	} {
+		if got := replyTail.MatchString(s); got != want {
+			t.Errorf("%q: %v, want %v", s, got, want)
+		}
+	}
+}

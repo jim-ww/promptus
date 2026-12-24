@@ -11,7 +11,10 @@ import (
 type Key struct {
 	Rune rune   // printable character, 0 for named keys
 	Name string // "C-a", "M-f", "left", "enter", "resize", ...
+	raw  byte   // the byte of a backspace key
 }
+
+func lastByte(k Key) byte { return k.raw }
 
 func (k Key) String() string {
 	if k.Rune != 0 {
@@ -30,6 +33,11 @@ type byteSource interface {
 
 func readKey(t *tty.TTY) (Key, error) {
 	k, err := decodeKey(t)
+	// Backspace sends the erase character; the other of ^? and ^H is
+	// Ctrl+Backspace in most terminals
+	if err == nil && k.Name == "backspace" && t.Erase() != 0 && lastByte(k) != t.Erase() {
+		k.Name = "C-backspace"
+	}
 	if errors.Is(err, tty.ErrResize) {
 		return Key{Name: "resize"}, nil
 	}
@@ -48,8 +56,10 @@ func decodeKey(src byteSource) (Key, error) {
 		return Key{Name: "enter"}, nil
 	case b == '\t':
 		return Key{Name: "tab"}, nil
-	case b == 0x7f || b == 0x08:
-		return Key{Name: "backspace"}, nil
+	case b == 0x7f:
+		return Key{Name: "backspace", raw: 0x7f}, nil
+	case b == 0x08:
+		return Key{Name: "backspace", raw: 0x08}, nil
 	case b == 0:
 		return Key{Name: "C-space"}, nil
 	case b < 0x20:
@@ -128,8 +138,16 @@ func csiName(params string, final byte) string {
 		return "end"
 	case 'Z':
 		return "shift-tab"
+	case 'u': // CSI u keyboard protocol
+		if params == "127;5" {
+			return "C-backspace"
+		}
 	case '~':
 		switch params {
+		case "27;5;127": // xterm modifyOtherKeys
+			return "C-backspace"
+		case "3;5":
+			return "C-delete"
 		case "1", "7":
 			return "home"
 		case "4", "8":

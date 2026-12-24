@@ -3,6 +3,7 @@ package editor
 
 import (
 	"bytes"
+	"regexp"
 	"strings"
 	"unicode"
 
@@ -119,6 +120,9 @@ func (e *Editor) Edit(sh Shell, prompt, line string, point int, key string) (str
 		return line, Accept, "", err
 	}
 	defer e.tty.Restore()
+	if key == "" {
+		e.dropTerminalReply()
+	}
 
 	if key != "" {
 		if r := e.handle(Key{Name: key}); r != resNone {
@@ -238,6 +242,35 @@ func (e *Editor) handleEmacs(k Key) result {
 		e.insert(k.Rune)
 	}
 	return resNone
+}
+
+// replyTail matches the rest of a terminal reply (window size, cursor
+// position, device attributes, OSC color) after readline consumed its first
+// bytes: ESC [ or ESC ] and possibly some digits.
+var replyTail = regexp.MustCompile(`^(?:[0-9;:?<>=]*;[0-9;:?<>=]*[@-~]|[0-9]+;[^\x07\x1b]*(?:\x07|\x1b\\))`)
+
+// dropTerminalReply discards a terminal reply that started the editor. A
+// program that queries the terminal and exits before the reply arrives
+// leaves it in the input; readline swallows its escape prefix and the next
+// digit starts the editor. No one types the rest of it within 5 ms (pastes
+// are bracketed).
+func (e *Editor) dropTerminalReply() {
+	if len(e.buf) == 0 || len(e.buf) > 4 {
+		return
+	}
+	for _, r := range e.buf {
+		if !(r >= '0' && r <= '9' || r == ';' || r == '?') {
+			return
+		}
+	}
+	more := e.tty.ReadAvailable(5)
+	s := string(e.buf) + string(more)
+	if m := replyTail.FindStringIndex(s); m != nil && m[1] > len(string(e.buf)) {
+		e.buf, e.pos = nil, 0
+		e.tty.Unread([]byte(s[m[1]:]))
+		return
+	}
+	e.tty.Unread(more)
 }
 
 // runWidget hands the terminal and the buffer to a user `bind -x` widget,
