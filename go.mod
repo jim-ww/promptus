@@ -1,4 +1,4 @@
-module promptus
+module github.com/jim-ww/promptus
 
 go 1.27.4
 

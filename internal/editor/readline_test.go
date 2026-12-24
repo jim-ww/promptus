@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"promptus/internal/history"
+	"github.com/jim-ww/promptus/internal/history"
 )
 
 // rlEditor is an editor in emacs mode with readline's default bindings for

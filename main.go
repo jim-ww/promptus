@@ -10,12 +10,12 @@ import (
 	"strings"
 	"time"
 
-	"promptus/internal/complete"
-	"promptus/internal/editor"
-	"promptus/internal/glue"
-	"promptus/internal/history"
-	"promptus/internal/proto"
-	"promptus/internal/tty"
+	"github.com/jim-ww/promptus/internal/complete"
+	"github.com/jim-ww/promptus/internal/editor"
+	"github.com/jim-ww/promptus/internal/glue"
+	"github.com/jim-ww/promptus/internal/history"
+	"github.com/jim-ww/promptus/internal/proto"
+	"github.com/jim-ww/promptus/internal/tty"
 )
 
 func main() {

@@ -5,8 +5,8 @@ import (
 	"strings"
 	"time"
 
-	"promptus/internal/fuzzy"
-	"promptus/internal/history"
+	"github.com/jim-ww/promptus/internal/fuzzy"
+	"github.com/jim-ww/promptus/internal/history"
 )
 
 // search is the fuzzy history search (Ctrl-R): a query line and the matching

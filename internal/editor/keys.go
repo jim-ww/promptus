@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"promptus/internal/tty"
+	"github.com/jim-ww/promptus/internal/tty"
 )
 
 type Key struct {

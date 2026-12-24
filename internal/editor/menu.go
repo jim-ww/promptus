@@ -4,7 +4,7 @@ import (
 	"strconv"
 	"strings"
 
-	"promptus/internal/complete"
+	"github.com/jim-ww/promptus/internal/complete"
 )
 
 // menu is the completion pager shown below the line.

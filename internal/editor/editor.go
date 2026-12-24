@@ -7,9 +7,9 @@ import (
 	"strings"
 	"unicode"
 
-	"promptus/internal/complete"
-	"promptus/internal/history"
-	"promptus/internal/tty"
+	"github.com/jim-ww/promptus/internal/complete"
+	"github.com/jim-ww/promptus/internal/history"
+	"github.com/jim-ww/promptus/internal/tty"
 )
 
 // Shell is the editor's view of bash state.

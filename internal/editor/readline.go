@@ -4,7 +4,7 @@ import (
 	"strings"
 	"unicode"
 
-	"promptus/internal/complete"
+	"github.com/jim-ww/promptus/internal/complete"
 )
 
 // More of readline's bindable functions (readline(3), bash(1) "Readline
