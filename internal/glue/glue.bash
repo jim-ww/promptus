@@ -275,6 +275,11 @@ __promptus_edit() { # key lastarg
 			__promptus_send vars "" "$out"
 			;;
 		pcomp) __promptus_pcomp "$body" $arg ;;
+		compgen)
+			# shellcheck disable=SC2086 # the action's words
+			__promptus_compgen out $arg -- "$body"
+			__promptus_send compgen "" "$out"
+			;;
 		widget)
 			READLINE_LINE=$body
 			READLINE_POINT=${arg#* }

@@ -160,6 +160,7 @@ func (s *session) edit(m proto.Msg) error {
 		IsCommand: s.isCommand,
 		Commands:  s.cmds.all,
 		Vars:      s.loadVars,
+		Compgen:   s.compgen,
 		AutoCD:    s.cmds.autocd,
 
 		Widgets:   s.widgetKeys,
@@ -291,6 +292,19 @@ func (s *session) programmable(r complete.Request) (complete.Result, error) {
 		res.Matches = strings.Split(m.Body, "\x1f")
 	}
 	return res, nil
+}
+
+// compgen asks bash for compgen's matches of an action on a word.
+func (s *session) compgen(action, word string) []string {
+	var out []string
+	s.conn.Send("compgen", word, action)
+	if err := s.conn.Flush(); err != nil {
+		return nil
+	}
+	if m, err := s.conn.Read(); err == nil && m.Kind == "compgen" {
+		out = splitLines(m.Body)
+	}
+	return out
 }
 
 func (s *session) loadVars() []string {

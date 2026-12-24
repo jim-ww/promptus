@@ -213,3 +213,14 @@ func TestFallbackWhenEditorDies(t *testing.T) {
 	s.keys("Enter")
 	s.waitFor("\nworks\n$")
 }
+
+func TestUserAndHostCompletion(t *testing.T) {
+	s := start(t, opts{before: `printf '127.0.0.1 localhost\n10.0.0.1 example.org other.example.org\n' > "$HOME/hosts"; HOSTFILE=$HOME/hosts`})
+	s.typ("echo me@exa")
+	s.keys("Tab")
+	s.waitLast("$ echo me@example.org")
+	s.keys("C-u")
+	s.typ("echo ~ro")
+	s.keys("Tab")
+	s.waitLast("$ echo ~root/")
+}

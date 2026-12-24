@@ -19,6 +19,7 @@ type Shell struct {
 	Commands  func() []string
 	Vars      func() []string
 	AutoCD    bool
+	Compgen   func(action, word string) []string // bash's compgen
 
 	Theme       Theme
 	Autosuggest bool
@@ -408,6 +409,7 @@ func (e *Editor) complete() {
 			Vars:       e.sh.Vars,
 			AutoCD:     e.sh.AutoCD,
 			IgnoreCase: e.sh.IgnoreCase,
+			Compgen:    e.sh.Compgen,
 		})
 	}
 	switch len(cands) {

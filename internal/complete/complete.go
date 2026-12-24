@@ -5,6 +5,7 @@ package complete
 
 import (
 	"os"
+	"os/user"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -23,6 +24,9 @@ type Source struct {
 	Vars       func() []string
 	AutoCD     bool
 	IgnoreCase bool // readline completion-ignore-case
+	// Compgen runs bash's compgen with an action ("-u", "-A hostname") on a
+	// word: user names come from getpwent, host names from HOSTFILE
+	Compgen func(action, word string) []string
 }
 
 // Complete returns the candidates for the word ending at pos and the index
@@ -32,9 +36,18 @@ func Complete(line []rune, pos int, src Source) (start int, cands []Candidate) {
 	word := unquote(string(line[start:pos]))
 	cmdPos, cmd := context(line, start)
 
+	// bash_default_completion: variables, then user names, then host names,
+	// then command names
+	at := strings.LastIndexByte(word, '@')
 	switch {
 	case strings.HasPrefix(word, "$") && !strings.ContainsAny(word, "/"):
 		cands = vars(word, src)
+	case strings.HasPrefix(word, "~") && !strings.Contains(word, "/") && src.Compgen != nil:
+		for _, u := range src.Compgen("-u", word[1:]) {
+			cands = append(cands, Candidate{Insert: "~" + quote(u) + "/", Display: "~" + u, Dir: true})
+		}
+		sortCands(cands)
+	case at >= 0 && !strings.Contains(word[at:], "/") && src.Compgen != nil && hosts(word, at, src, &cands):
 	case cmdPos && !strings.ContainsAny(word, "/") && !strings.HasPrefix(word, "~"):
 		cands = commands(word, src)
 		if src.AutoCD {
@@ -114,6 +127,16 @@ func context(line []rune, start int) (cmdPos bool, cmd string) {
 		}
 		i = j
 	}
+}
+
+// hosts completes the host name after the last @ of word (readline breaks
+// words at @ for bash and keeps it, rl_special_prefixes).
+func hosts(word string, at int, src Source, cands *[]Candidate) bool {
+	for _, h := range src.Compgen("-A hostname", word[at+1:]) {
+		*cands = append(*cands, Candidate{Insert: quote(word[:at+1]+h) + " ", Display: h})
+	}
+	sortCands(*cands)
+	return len(*cands) > 0
 }
 
 func commands(word string, src Source) []Candidate {
@@ -238,19 +261,29 @@ func sortCands(c []Candidate) {
 	})
 }
 
+// expandHome expands a leading ~ or ~user.
 func expandHome(p string) string {
-	if p == "~" || strings.HasPrefix(p, "~/") {
+	if !strings.HasPrefix(p, "~") {
+		return p
+	}
+	name, rest, _ := strings.Cut(p[1:], "/")
+	if name == "" {
 		if home, err := os.UserHomeDir(); err == nil {
 			return home + p[1:]
 		}
+	} else if u, err := user.Lookup(name); err == nil {
+		return filepath.Join(u.HomeDir, rest) + "/"
 	}
 	return p
 }
 
-// quoteHome quotes a directory prefix but keeps a leading ~/ for expansion.
+// quoteHome quotes a directory prefix but keeps a leading ~ or ~user/ for
+// expansion.
 func quoteHome(p string) string {
-	if strings.HasPrefix(p, "~/") {
-		return "~/" + quote(p[2:])
+	if strings.HasPrefix(p, "~") {
+		if i := strings.IndexByte(p, '/'); i >= 0 {
+			return p[:i+1] + quote(p[i+1:])
+		}
 	}
 	return quote(p)
 }
