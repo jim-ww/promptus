@@ -68,6 +68,7 @@ type session struct {
 	widgetKeys map[string]int // user bind -x widgets: key sequence → index in widgetCmds
 	widgetCmds []string
 	inputrc    map[bool]*editor.Inputrc // by vi mode
+	keymapFile string                   // where the glue writes readline's keymaps and variables
 	keymaps    map[string]string        // bash's readline keymaps (bind -p, bind -s) by name
 	macros     []string                 // the user's macros at init: keymap \x1f bind -s line
 	rlvars     string                   // bash's readline variables (bind -v)
@@ -102,17 +103,9 @@ func runEditor() error {
 			s.histfile = m.Body
 			s.histTimestamps = len(m.Args) > 0 && m.Args[0] == "1"
 			s.loadHistory()
-		case "keymap": // at init
-			if s.keymaps == nil {
-				s.keymaps = map[string]string{}
-			}
-			if len(m.Args) > 0 {
-				s.keymaps[m.Args[0]] = m.Body
-				s.inputrc = nil
-			}
-		case "rlvars":
-			s.rlvars = m.Body
-			s.inputrc = nil
+		case "keymapfile": // at init
+			s.keymapFile = m.Body
+			defer os.Remove(m.Body)
 		case "macros": // at init
 			s.macros = splitLines(m.Body)
 		case "widgets":
@@ -183,6 +176,7 @@ func (s *session) edit(m proto.Msg) error {
 		Widgets:     s.widgetKeys,
 		RunWidget:   s.runWidget,
 		EditCommand: s.editCommand,
+		HistExpand:  s.histExpand,
 
 		Theme:       editor.NewTheme(s.config),
 		Autosuggest: s.config["AUTOSUGGEST"] != "0",
@@ -212,6 +206,9 @@ func (s *session) edit(m proto.Msg) error {
 			s.hist.Add(e)
 		}
 		s.conn.Send("ps0", ps0)
+		if s.ed.Next != "" {
+			s.conn.Send("next", s.ed.Next)
+		}
 		s.conn.Send("accept", line)
 	case editor.Cancel:
 		if cont {
@@ -249,6 +246,9 @@ func (s *session) loadKeymap(vi bool) editor.Inputrc {
 	if vi {
 		km = "vi-insert"
 	}
+	if s.keymaps == nil {
+		s.readKeymaps()
+	}
 	text, ok := s.keymaps[km]
 	if !ok {
 		return editor.LoadInputrc(vi)
@@ -268,6 +268,33 @@ func (s *session) loadKeymap(vi bool) editor.Inputrc {
 		}
 	}
 	return rc
+}
+
+// readKeymaps reads the file the glue's background subshell writes: bind
+// -p and bind -s for emacs, then vi-insert, then bind -v, separated by
+// marker lines. It waits up to 300 ms for the subshell to finish.
+func (s *session) readKeymaps() {
+	s.keymaps = map[string]string{}
+	if s.keymapFile == "" {
+		return
+	}
+	var data string
+	for i := 0; i < 60; i++ {
+		b, err := os.ReadFile(s.keymapFile)
+		if err == nil && strings.HasSuffix(string(b), "#promptus end\n") {
+			data = string(b)
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	os.Remove(s.keymapFile)
+	if data == "" {
+		return
+	}
+	emacs, rest, _ := strings.Cut(data, "#promptus vi-insert\n")
+	vi, rest, _ := strings.Cut(rest, "#promptus vars\n")
+	s.rlvars, _, _ = strings.Cut(rest, "#promptus end\n")
+	s.keymaps["emacs"], s.keymaps["vi-insert"] = emacs, vi
 }
 
 // request asks the glue for state while it waits in the widget.
@@ -340,6 +367,19 @@ func (s *session) runWidget(i int, line string, point int) (string, int, error) 
 	}
 	p, _ := strconv.Atoi(m.Args[0])
 	return m.Body, p, nil
+}
+
+// histExpand has bash perform history expansion on a line.
+func (s *session) histExpand(line string) (string, bool) {
+	s.conn.Send("histexpand", line)
+	if err := s.conn.Flush(); err != nil {
+		return "", false
+	}
+	m, err := s.conn.Read()
+	if err != nil || m.Kind != "histexpand" || len(m.Args) == 0 || m.Args[0] != "0" {
+		return "", false
+	}
+	return m.Body, true
 }
 
 // editCommand has bash run the user's editor on text in a temporary file.

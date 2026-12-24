@@ -21,6 +21,12 @@ const (
 	seqDown   = `\C-x\C-_D` // bind -x __promptus_edit down
 	seqTab    = `\C-x\C-_T` // bind -x __promptus_edit tab
 	seqSearch = `\C-x\C-_R` // bind -x __promptus_edit C-r
+	// at the end of every macro: readline runs the rest of a macro in its
+	// next call, so this runs at the next prompt. Bound to set-mark (no
+	// visible effect); to bind -x __promptus_next when the editor leaves a
+	// line for the next prompt (operate-and-get-next): bash clears the
+	// prompt line around every bind -x command
+	seqNext = `\C-x\C-_n`
 )
 
 // Bash returns the glue script for the editor binary at exe. The key
@@ -60,9 +66,10 @@ func inputrc() string {
 	var b strings.Builder
 	b.WriteString(`"` + seqQuote + `": quoted-insert` + "\n")
 	b.WriteString(`"` + seqAccept + `": accept-line` + "\n")
+	b.WriteString(`"` + seqNext + `": set-mark` + "\n")
 	for c := byte(0x20); c < 0x7f; c++ {
 		k := rlEscape(c)
-		b.WriteString(`"` + k + `": "` + seqQuote + k + seqEdit + seqAccept + `"` + "\n")
+		b.WriteString(`"` + k + `": "` + seqQuote + k + seqEdit + seqAccept + seqNext + `"` + "\n")
 	}
 	// keys that start the editor and are then handled by it
 	for _, k := range []struct {
@@ -75,7 +82,7 @@ func inputrc() string {
 		{[]string{`\C-r`}, seqSearch},
 	} {
 		for _, key := range k.keys {
-			b.WriteString(`"` + key + `": "` + k.seq + seqAccept + `"` + "\n")
+			b.WriteString(`"` + key + `": "` + k.seq + seqAccept + seqNext + `"` + "\n")
 		}
 	}
 	return b.String()

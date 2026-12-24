@@ -254,3 +254,34 @@ func TestKeySequences(t *testing.T) {
 	s.keys("C-x", "p") // a macro with editing keys and Enter
 	s.waitFor("\nok$")
 }
+
+func TestOperateAndGetNext(t *testing.T) {
+	s := start(t, opts{})
+	s.run("echo one")
+	s.run("echo two")
+	s.run("echo three")
+	s.keys("Up", "Up")
+	s.waitLast("$ echo two")
+	s.keys("C-o")
+	s.waitFor("$ echo two\ntwo\n$ echo three")
+	s.keys("Enter")
+	s.waitFor("$ echo three\nthree\n$")
+}
+
+func TestHistoryExpandLine(t *testing.T) {
+	s := start(t, opts{})
+	s.run("echo hi")
+	s.typ("echo !!")
+	s.keys("M-^")
+	s.waitLast("$ echo echo hi")
+	s.keys("C-u")
+	s.run("history 2")
+	s.waitFor("echo hi\n") // still in bash's history
+}
+
+func TestUserBindingOfTakenOverKey(t *testing.T) {
+	s := start(t, opts{before: "bind Space:magic-space"})
+	s.run("echo hi")
+	s.typ("echo !! x")
+	s.waitLast("$ echo echo hi x")
+}

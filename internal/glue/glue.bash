@@ -31,20 +31,6 @@ __promptus_send_edit() { # status key
 		"${#READLINE_LINE}" "$point" "$1" "$mode" "${2:--}" "$__promptus_cont" "$READLINE_LINE" >&"$__promptus_out"
 }
 
-# bash's readline keymap for the editing mode and readline's variables, at
-# the first edit in that mode (bind -p takes ~3 ms)
-__promptus_send_keymap() {
-	local km=emacs p s v
-	[[ -o vi ]] && km=vi-insert
-	[[ ${__promptus_keymaps[$km]-} ]] && return
-	__promptus_keymaps[$km]=1
-	__promptus_capture p bind -m "$km" -p
-	__promptus_capture s bind -m "$km" -s
-	__promptus_capture v bind -v
-	__promptus_send rlvars "" "$v"
-	__promptus_send keymap "$km" "$p"$'\n'"$s"
-}
-
 __promptus_join() { # separator words...
 	local IFS=$1
 	shift
@@ -282,11 +268,15 @@ __promptus_edit() { # key lastarg
 		__promptus_disable
 		return
 	fi
-	__promptus_send_keymap
 	__promptus_send_edit "$st" "$1" 2>/dev/null || { __promptus_disable; __promptus_cmds=; return; }
 	while __promptus_recv; do
 		case $kind in
 		ps0) __promptus_ps0=$body ;;
+		next)
+			__promptus_next_line=$body
+			bind -m emacs -x '"\C-x\C-_n": __promptus_next "$_"'
+			bind -m vi-insert -x '"\C-x\C-_n": __promptus_next "$_"'
+			;;
 		accept)
 			READLINE_LINE=$body
 			READLINE_POINT=${#READLINE_LINE}
@@ -316,6 +306,23 @@ __promptus_edit() { # key lastarg
 			eval "$__e" '"$body"'
 			__promptus_send editcmd "$?" ""
 			;;
+		histexpand)
+			# history -p (and history -s) first delete the last history
+			# entry, taking it for their own command line (builtins/
+			# history.def). In a subshell, replace that entry with itself
+			# by history -s, after which history -p deletes nothing.
+			if out=$(
+				unset HISTTIMEFORMAT
+				__promptus_capture l history 1
+				l=${l#*[0-9][ *] }
+				[[ $l ]] && history -s -- "$l"
+				history -p -- "$body"
+			); then
+				__promptus_send histexpand 0 "$out"
+			else
+				__promptus_send histexpand 1 ""
+			fi
+			;;
 		compgen)
 			# shellcheck disable=SC2086 # the action's words
 			__promptus_compgen out $arg -- "$body"
@@ -343,6 +350,16 @@ __promptus_edit() { # key lastarg
 		esac
 	done
 	__promptus_disable
+}
+
+# operate-and-get-next: the line the editor left for the next prompt
+__promptus_next() {
+	bind -m emacs '"\C-x\C-_n": set-mark'
+	bind -m vi-insert '"\C-x\C-_n": set-mark'
+	[[ ${__promptus_next_line+set} ]] || return
+	READLINE_LINE=$__promptus_next_line
+	READLINE_POINT=${#READLINE_LINE}
+	unset __promptus_next_line
 }
 
 # Falls back to plain readline. Called from the widget, while readline is
@@ -389,7 +406,7 @@ __promptus_bind_macros() {
 		km=${m%%$'\x1f'*} line=${m#*$'\x1f'}
 		id=${a:i / 26 % 26:1}${a:i % 26:1}
 		if [[ $line =~ ^\"((\\.|[^\"\\])*)\" ]]; then
-			bind -m "$km" "\"${BASH_REMATCH[1]}\": \"\\C-x\\C-_M$id\\C-x\\C-_a\""
+			bind -m "$km" "\"${BASH_REMATCH[1]}\": \"\\C-x\\C-_M$id\\C-x\\C-_a\\C-x\\C-_n\""
 			bind -m "$km" -x "\"\\C-x\\C-_M$id\": __promptus_edit macro:$i \"\$_\""
 		fi
 		((i++))
@@ -433,6 +450,22 @@ __promptus_init() {
 	# group to read the terminal
 	local jc=$-
 	set +m
+	# readline's keymaps and variables for the editor, before ours: written
+	# by a subshell in the background (bind -p takes ~3 ms), read by the
+	# editor at the first edit
+	local kmfile=@KEYS_FILE@
+	kmfile=${kmfile%/*}/keymaps.$$
+	{
+		bind -m emacs -p
+		bind -m emacs -s
+		echo '#promptus vi-insert'
+		bind -m vi-insert -p
+		bind -m vi-insert -s
+		echo '#promptus vars'
+		bind -v
+		echo '#promptus end'
+	} >"$kmfile" 2>/dev/null &
+	disown $! 2>/dev/null
 	coproc __PROMPTUS { exec @EXE@ editor; } 2>/dev/null
 	[[ $jc == *m* ]] && set -m
 	__promptus_pid=$__PROMPTUS_PID
@@ -445,7 +478,7 @@ __promptus_init() {
 	__promptus_send widgets "" "$__x"
 	__promptus_join $'\n' "${__promptus_macros[@]}"
 	__promptus_send macros "" "$__promptus_joined"
-	declare -gA __promptus_keymaps=()
+	__promptus_send keymapfile "" "$kmfile"
 
 	__promptus_disabled=0 __promptus_cancelled=0 __promptus_cont=0
 	__promptus_compgen_v=0
