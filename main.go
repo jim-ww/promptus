@@ -129,8 +129,11 @@ func (s *session) edit(m proto.Msg) error {
 	if key == "-" {
 		key = ""
 	}
+	cont := arg(4) == "1" // a line of a command bash is still reading
+	if !cont {
+		s.flushPending(status)
+	}
 
-	s.flushPending(status)
 	if !s.loaded {
 		s.hist.LoadBash(s.histfile, s.histTimestamps) // older than the store's entries
 	}
@@ -184,7 +187,11 @@ func (s *session) edit(m proto.Msg) error {
 	}
 	switch out {
 	case editor.Accept:
-		if strings.TrimSpace(line) != "" {
+		if cont && s.pending != nil { // one entry for the whole command
+			s.hist.Remove(s.pending.Cmd)
+			s.pending.Cmd += "\n" + line
+			s.hist.Add(*s.pending)
+		} else if strings.TrimSpace(line) != "" {
 			e := history.Entry{Cmd: line, Cwd: s.cwd, Time: time.Now().Unix(), Status: -1}
 			s.pending = &e
 			s.hist.Add(e)
@@ -192,6 +199,9 @@ func (s *session) edit(m proto.Msg) error {
 		s.conn.Send("ps0", ps0)
 		s.conn.Send("accept", line)
 	case editor.Cancel:
+		if cont {
+			s.flushPending(130) // bash discards the command
+		}
 		s.conn.Send("cancel", "")
 	case editor.EOF:
 		s.conn.Send("eof", "")

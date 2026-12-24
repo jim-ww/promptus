@@ -208,6 +208,14 @@ func (h *History) Append(e Entry) error {
 // Add records an entry in memory only.
 func (h *History) Add(e Entry) { h.add(e) }
 
+// Remove forgets a command in memory.
+func (h *History) Remove(cmd string) {
+	if i, ok := h.index[cmd]; ok {
+		h.entries[i].Cmd = ""
+		delete(h.index, cmd)
+	}
+}
+
 // add keeps only the newest occurrence of a command.
 func (h *History) add(e Entry) {
 	if i, ok := h.index[e.Cmd]; ok {

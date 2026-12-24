@@ -16,10 +16,10 @@ __promptus_send_edit() { # status key
 	[[ ${NO_COLOR-} ]] && cfg+=NO_COLOR=1$'\n'
 	[[ -o vi ]] && mode=vi
 	local LC_ALL=C
-	printf 'config %d\n%scwd %d\n%spath %d\n%swordbreaks %d\n%sprompt %d\n%sedit %d %d %d %s %s\n%s' \
+	printf 'config %d\n%scwd %d\n%spath %d\n%swordbreaks %d\n%sprompt %d\n%sedit %d %d %d %s %s %d\n%s' \
 		"${#cfg}" "$cfg" "${#PWD}" "$PWD" "${#PATH}" "$PATH" "${#COMP_WORDBREAKS}" "$COMP_WORDBREAKS" \
 		"${#__promptus_prompt}" "$__promptus_prompt" \
-		"${#READLINE_LINE}" "$point" "$1" "$mode" "${2:--}" "$READLINE_LINE" >&"$__promptus_out"
+		"${#READLINE_LINE}" "$point" "$1" "$mode" "${2:--}" "$__promptus_cont" "$READLINE_LINE" >&"$__promptus_out"
 }
 
 __promptus_join() { # separator words...
@@ -42,11 +42,16 @@ __promptus_recv() {
 __promptus_precmd() {
 	local st=$?
 	((__promptus_disabled == 1)) && __promptus_unbind
-	if ((__promptus_cancelled)); then
-		# Ctrl-C accepted an empty line under the cancelled one; remove it
-		printf '\e[1A\r\e[K' >&2
+	if ((__promptus_cancelled < 0)); then
+		# Ctrl-C interrupted a continued command; the rest of the key's macro
+		# accepts an empty line before the next prompt
+		__promptus_cancelled=2
+	elif ((__promptus_cancelled)); then
+		# Ctrl-C accepted empty lines under the cancelled one; remove them
+		printf '\e[%dA\r\e[J' "$__promptus_cancelled" >&2
 		__promptus_cancelled=0
 	fi
+	__promptus_cont=0
 	__promptus_ps0=
 	return "$st"
 }
@@ -54,7 +59,9 @@ __promptus_precmd() {
 # Prompt variables must never be assigned inside the widget: bash keeps raw
 # pointers to their values while reading a line (parse.y prompt_again).
 __promptus_expand_prompt() {
-	local p=${PS1//\\[/$'\001'}
+	local p=$PS1
+	((__promptus_cont)) && p=$PS2
+	p=${p//\\[/$'\001'}
 	p=${p//\\]/$'\002'}
 	__promptus_prompt=${p@P}
 }
@@ -240,12 +247,18 @@ __promptus_edit() { # key lastarg
 		accept)
 			READLINE_LINE=$body
 			READLINE_POINT=${#READLINE_LINE}
+			__promptus_cont=1 # until the next precmd: bash reads the rest of the command
 			return
 			;;
 		cancel)
 			READLINE_LINE=
 			READLINE_POINT=0
 			__promptus_cancelled=1
+			if ((__promptus_cont)); then
+				# abandon the command being continued, as readline's SIGINT does
+				__promptus_cancelled=-1
+				kill -INT $$
+			fi
 			return
 			;;
 		commands)
@@ -350,7 +363,7 @@ __promptus_init() {
 	__promptus_join $'\n' "${__promptus_widget_keys[@]}"
 	__promptus_send widgets "" "$__promptus_joined"
 
-	__promptus_disabled=0 __promptus_cancelled=0
+	__promptus_disabled=0 __promptus_cancelled=0 __promptus_cont=0
 	__promptus_compgen_v=0
 	((BASH_VERSINFO[0] > 5 || BASH_VERSINFO[1] >= 3)) && __promptus_compgen_v=1
 	[[ ${PROMPTUS_AUTOCD-1} == 1 ]] && shopt -s autocd
