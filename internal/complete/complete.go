@@ -1,0 +1,299 @@
+// Package complete implements the built-in completers: commands, files,
+// directories and variables. Programmable completion (bash `complete`
+// specs) runs in bash and is not handled here.
+package complete
+
+import (
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+type Candidate struct {
+	Insert  string // replaces the word, already quoted, with a trailing space or slash
+	Display string // shown in the menu
+	Dir     bool
+}
+
+// Source provides shell state.
+type Source struct {
+	Cwd      string
+	Commands func() []string // builtins, keywords, aliases, functions, PATH
+	Vars     func() []string
+	AutoCD   bool
+}
+
+// Complete returns the candidates for the word ending at pos and the index
+// where that word starts.
+func Complete(line []rune, pos int, src Source) (start int, cands []Candidate) {
+	start = wordStart(line, pos)
+	word := unquote(string(line[start:pos]))
+	cmdPos, cmd := context(line, start)
+
+	switch {
+	case strings.HasPrefix(word, "$") && !strings.ContainsAny(word, "/"):
+		cands = vars(word, src)
+	case cmdPos && !strings.ContainsAny(word, "/") && !strings.HasPrefix(word, "~"):
+		cands = commands(word, src)
+		if src.AutoCD {
+			cands = append(cands, files(word, src.Cwd, true)...)
+		}
+	case cmdPos:
+		cands = filter(files(word, src.Cwd, false), func(c Candidate) bool { return c.Dir || isExec(src.Cwd, c) })
+	case cmd == "cd" || cmd == "pushd" || cmd == "rmdir":
+		cands = files(word, src.Cwd, true)
+	default:
+		cands = files(word, src.Cwd, false)
+	}
+	return start, cands
+}
+
+// CommonPrefix of the candidates' insert texts, without the trailing space.
+func CommonPrefix(cands []Candidate) string {
+	if len(cands) == 0 {
+		return ""
+	}
+	p := cands[0].Insert
+	for _, c := range cands[1:] {
+		for !strings.HasPrefix(c.Insert, p) {
+			_, size := lastRune(p)
+			p = p[:len(p)-size]
+		}
+	}
+	if len(cands) > 1 {
+		p = strings.TrimSuffix(p, " ")
+	}
+	return p
+}
+
+const wordBreaks = " \t\n|&;()<>"
+
+func wordStart(line []rune, pos int) int {
+	i := pos
+	for i > 0 {
+		r := line[i-1]
+		if strings.ContainsRune(wordBreaks, r) && !(i >= 2 && line[i-2] == '\\') {
+			break
+		}
+		i--
+	}
+	return i
+}
+
+// context reports whether the word at start is in command position, and the
+// command name otherwise.
+func context(line []rune, start int) (cmdPos bool, cmd string) {
+	i := start
+	for first := true; ; first = false {
+		for i > 0 && (line[i-1] == ' ' || line[i-1] == '\t') {
+			i--
+		}
+		if i == 0 || strings.ContainsRune("|&;(\n", line[i-1]) {
+			return cmd == "", cmd
+		}
+		if strings.ContainsRune("<>", line[i-1]) {
+			if first {
+				return false, "" // redirection target
+			}
+			for i > 0 && strings.ContainsRune("<>&", line[i-1]) {
+				i--
+			}
+			continue
+		}
+		j := wordStart(line, i)
+		w := string(line[j:i])
+		if w == "sudo" || w == "env" || w == "exec" || w == "command" || w == "time" || w == "nohup" {
+			if cmd == "" {
+				return true, ""
+			}
+		}
+		if !strings.Contains(w, "=") || cmd != "" {
+			cmd = w
+		}
+		i = j
+	}
+}
+
+func commands(word string, src Source) []Candidate {
+	seen := map[string]bool{}
+	var out []Candidate
+	for _, c := range src.Commands() {
+		if c != "" && strings.HasPrefix(c, word) && !seen[c] {
+			seen[c] = true
+			out = append(out, Candidate{Insert: quote(c) + " ", Display: c})
+		}
+	}
+	sortCands(out)
+	return out
+}
+
+func vars(word string, src Source) []Candidate {
+	if src.Vars == nil {
+		return nil
+	}
+	brace := strings.HasPrefix(word, "${")
+	name := strings.TrimPrefix(strings.TrimPrefix(word, "$"), "{")
+	var out []Candidate
+	for _, v := range src.Vars() {
+		if strings.HasPrefix(v, name) {
+			ins := "$" + v
+			if brace {
+				ins = "${" + v + "}"
+			}
+			out = append(out, Candidate{Insert: ins, Display: v})
+		}
+	}
+	sortCands(out)
+	return out
+}
+
+// files completes word as a path relative to cwd.
+func files(word, cwd string, dirsOnly bool) []Candidate {
+	dirPart, base := "", word
+	if i := strings.LastIndexByte(word, '/'); i >= 0 {
+		dirPart, base = word[:i+1], word[i+1:]
+	}
+	dir := expandHome(dirPart)
+	if !filepath.IsAbs(dir) {
+		dir = filepath.Join(cwd, dir)
+	}
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	match := func(fold bool) []Candidate {
+		var out []Candidate
+		for _, e := range ents {
+			name := e.Name()
+			if strings.HasPrefix(name, ".") && !strings.HasPrefix(base, ".") {
+				continue
+			}
+			if fold {
+				if !strings.HasPrefix(strings.ToLower(name), strings.ToLower(base)) {
+					continue
+				}
+			} else if !strings.HasPrefix(name, base) {
+				continue
+			}
+			isDir := e.IsDir()
+			if e.Type()&os.ModeSymlink != 0 {
+				if st, err := os.Stat(filepath.Join(dir, name)); err == nil {
+					isDir = st.IsDir()
+				}
+			}
+			if dirsOnly && !isDir {
+				continue
+			}
+			c := Candidate{Insert: quoteHome(dirPart) + quote(name), Display: name, Dir: isDir}
+			if isDir {
+				c.Insert += "/"
+				c.Display += "/"
+			} else {
+				c.Insert += " "
+			}
+			out = append(out, c)
+		}
+		return out
+	}
+	out := match(false)
+	if len(out) == 0 {
+		out = match(true)
+	}
+	sortCands(out)
+	return out
+}
+
+func isExec(cwd string, c Candidate) bool {
+	p := expandHome(unquote(strings.TrimSuffix(c.Insert, " ")))
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(cwd, p)
+	}
+	st, err := os.Stat(p)
+	return err == nil && st.Mode()&0o111 != 0
+}
+
+func filter(cands []Candidate, keep func(Candidate) bool) []Candidate {
+	out := cands[:0]
+	for _, c := range cands {
+		if keep(c) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func sortCands(c []Candidate) {
+	sort.Slice(c, func(i, j int) bool {
+		a, b := strings.ToLower(c[i].Display), strings.ToLower(c[j].Display)
+		if a != b {
+			return a < b
+		}
+		return c[i].Display < c[j].Display
+	})
+}
+
+func expandHome(p string) string {
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			return home + p[1:]
+		}
+	}
+	return p
+}
+
+// quoteHome quotes a directory prefix but keeps a leading ~/ for expansion.
+func quoteHome(p string) string {
+	if strings.HasPrefix(p, "~/") {
+		return "~/" + quote(p[2:])
+	}
+	return quote(p)
+}
+
+const special = " \t\n'\"\\$`!&;|<>()*?[]#{}"
+
+func quote(s string) string {
+	if !strings.ContainsAny(s, special) {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if strings.ContainsRune(special, r) {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// unquote removes backslash escapes and simple quotes from a partial word.
+func unquote(s string) string {
+	if !strings.ContainsAny(s, `\'"`) {
+		return s
+	}
+	var b strings.Builder
+	var q rune
+	for i := 0; i < len(s); i++ {
+		c := rune(s[i])
+		switch {
+		case q == 0 && c == '\\' && i+1 < len(s):
+			i++
+			b.WriteByte(s[i])
+		case q == 0 && (c == '\'' || c == '"'):
+			q = c
+		case c == q:
+			q = 0
+		default:
+			b.WriteByte(s[i])
+		}
+	}
+	return b.String()
+}
+
+func lastRune(s string) (rune, int) {
+	r := []rune(s)
+	if len(r) == 0 {
+		return 0, 0
+	}
+	return r[len(r)-1], len(string(r[len(r)-1]))
+}
