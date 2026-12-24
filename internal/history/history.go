@@ -1,0 +1,253 @@
+// Package history keeps the command history used for autosuggestions and
+// history search: bash's HISTFILE (read once) plus promptus' own store with
+// cwd, time and exit status per entry, shared between sessions.
+//
+// Store format: one entry per line, tab-separated fields
+// time, status, cwd, command; cwd and command escaped (\\, \t, \n).
+// Status -1 means unknown. The file is append-only; each entry is one write.
+package history
+
+import (
+	"bufio"
+	"bytes"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type Entry struct {
+	Cmd    string
+	Cwd    string
+	Time   int64
+	Status int
+}
+
+type History struct {
+	path    string
+	offset  int64 // bytes of path already read
+	entries []Entry
+	index   map[string]int // cmd → position in entries
+}
+
+func New(path string) *History {
+	return &History{path: path, index: map[string]int{}}
+}
+
+// LoadBash imports bash's history file. Its entries are older than the store's.
+func (h *History) LoadBash(path string) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var ts int64
+	var cur []string
+	flush := func() {
+		if len(cur) > 0 {
+			h.add(Entry{Cmd: strings.Join(cur, "\n"), Time: ts, Status: -1})
+			cur = nil
+		}
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		// "#<digits>" lines are timestamps and also delimit multi-line entries
+		if len(line) > 1 && line[0] == '#' && line[1] >= '0' && line[1] <= '9' {
+			flush()
+			ts, _ = strconv.ParseInt(strings.Fields(line[1:])[0], 10, 64)
+			continue
+		}
+		if line == "" {
+			continue
+		}
+		if ts == 0 {
+			h.add(Entry{Cmd: line, Status: -1})
+		} else {
+			cur = append(cur, line)
+		}
+	}
+	flush()
+}
+
+// Refresh reads entries appended to the store since the last call, including
+// those of other sessions.
+func (h *History) Refresh() {
+	f, err := os.Open(h.path)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	if _, err := f.Seek(h.offset, io.SeekStart); err != nil {
+		return
+	}
+	r := bufio.NewReader(f)
+	for {
+		line, err := r.ReadString('\n')
+		if err != nil {
+			break // partial last line is read again next time
+		}
+		h.offset += int64(len(line))
+		if e, ok := parse(strings.TrimSuffix(line, "\n")); ok {
+			h.add(e)
+		}
+	}
+}
+
+// Append records an entry in memory and in the store.
+func (h *History) Append(e Entry) error {
+	if strings.TrimSpace(e.Cmd) == "" {
+		return nil
+	}
+	if e.Time == 0 {
+		e.Time = time.Now().Unix()
+	}
+	h.Refresh()
+	h.add(e)
+	if err := os.MkdirAll(filepath.Dir(h.path), 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(h.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	line := format(e)
+	if _, err := f.WriteString(line); err != nil {
+		return err
+	}
+	h.offset += int64(len(line))
+	return nil
+}
+
+// Add records an entry in memory only.
+func (h *History) Add(e Entry) { h.add(e) }
+
+// add keeps only the newest occurrence of a command.
+func (h *History) add(e Entry) {
+	if i, ok := h.index[e.Cmd]; ok {
+		h.entries[i].Cmd = "" // tombstone
+	}
+	h.index[e.Cmd] = len(h.entries)
+	h.entries = append(h.entries, e)
+	if len(h.entries) > 2*len(h.index)+1024 {
+		h.compact()
+	}
+}
+
+func (h *History) compact() {
+	out := h.entries[:0]
+	for _, e := range h.entries {
+		if e.Cmd != "" {
+			h.index[e.Cmd] = len(out)
+			out = append(out, e)
+		}
+	}
+	h.entries = out
+}
+
+// Suggest returns the best history entry starting with prefix: the newest one
+// run in cwd, else the newest anywhere. Entries that failed with "command not
+// found" or refer to paths that no longer exist are skipped.
+func (h *History) Suggest(prefix, cwd string) (string, bool) {
+	if prefix == "" {
+		return "", false
+	}
+	var any string
+	for i := len(h.entries) - 1; i >= 0; i-- {
+		e := &h.entries[i]
+		if e.Cmd == "" || len(e.Cmd) <= len(prefix) || !strings.HasPrefix(e.Cmd, prefix) || e.Status == 127 {
+			continue
+		}
+		if !pathsExist(e.Cmd, cwd) {
+			continue
+		}
+		if e.Cwd == cwd {
+			return e.Cmd, true
+		}
+		if any == "" {
+			any = e.Cmd
+		}
+	}
+	return any, any != ""
+}
+
+// Search returns history entries containing query, newest first.
+func (h *History) Search(query string) []string {
+	var out []string
+	for i := len(h.entries) - 1; i >= 0; i-- {
+		e := &h.entries[i]
+		if e.Cmd != "" && e.Cmd != query && strings.Contains(e.Cmd, query) {
+			out = append(out, e.Cmd)
+		}
+	}
+	return out
+}
+
+// pathsExist checks the arguments that look like paths.
+func pathsExist(cmd, cwd string) bool {
+	if strings.ContainsAny(cmd, "\n'\"$`") {
+		return true // not worth guessing at quoting and expansions
+	}
+	f := strings.Fields(cmd)
+	for _, w := range f[min(1, len(f)):] {
+		if strings.HasPrefix(w, "-") || !strings.ContainsAny(w, "/") {
+			continue
+		}
+		p := w
+		if strings.HasPrefix(p, "~/") {
+			home, _ := os.UserHomeDir()
+			p = filepath.Join(home, p[2:])
+		} else if !filepath.IsAbs(p) {
+			p = filepath.Join(cwd, p)
+		}
+		if _, err := os.Lstat(p); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+func format(e Entry) string {
+	return strconv.FormatInt(e.Time, 10) + "\t" + strconv.Itoa(e.Status) + "\t" +
+		escape(e.Cwd) + "\t" + escape(e.Cmd) + "\n"
+}
+
+func parse(line string) (Entry, bool) {
+	f := strings.SplitN(line, "\t", 4)
+	if len(f) != 4 {
+		return Entry{}, false
+	}
+	t, err1 := strconv.ParseInt(f[0], 10, 64)
+	st, err2 := strconv.Atoi(f[1])
+	if err1 != nil || err2 != nil {
+		return Entry{}, false
+	}
+	return Entry{Time: t, Status: st, Cwd: unescape(f[2]), Cmd: unescape(f[3])}, true
+}
+
+var escaper = strings.NewReplacer(`\`, `\\`, "\t", `\t`, "\n", `\n`)
+
+func escape(s string) string { return escaper.Replace(s) }
+
+func unescape(s string) string {
+	if !strings.Contains(s, `\`) {
+		return s
+	}
+	var b bytes.Buffer
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\\' && i+1 < len(s) {
+			i++
+			switch s[i] {
+			case 't':
+				b.WriteByte('\t')
+			case 'n':
+				b.WriteByte('\n')
+			default:
+				b.WriteByte(s[i])
+			}
+			continue
+		}
+		b.WriteByte(s[i])
+	}
+	return b.String()
+}

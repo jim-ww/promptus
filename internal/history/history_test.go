@@ -1,0 +1,86 @@
+package history
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestEscapeRoundTrip(t *testing.T) {
+	for _, s := range []string{"", "plain", "a\tb", "multi\nline", `back\slash`, "\\n literal"} {
+		if got := unescape(escape(s)); got != s {
+			t.Errorf("round trip %q: got %q", s, got)
+		}
+	}
+}
+
+func TestStoreSharedBetweenSessions(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history")
+	a, b := New(path), New(path)
+	if err := a.Append(Entry{Cmd: "echo one", Cwd: "/x", Status: 0}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Append(Entry{Cmd: "for i in 1 2; do\n\techo $i\ndone", Cwd: "/x", Status: 0}); err != nil {
+		t.Fatal(err)
+	}
+	b.Refresh()
+	if got := b.Search("echo"); len(got) != 2 || got[0] != "for i in 1 2; do\n\techo $i\ndone" || got[1] != "echo one" {
+		t.Errorf("other session sees %q", got)
+	}
+}
+
+func TestDuplicatesKeepNewest(t *testing.T) {
+	h := New(filepath.Join(t.TempDir(), "history"))
+	for _, c := range []string{"ls -l", "pwd", "ls -l"} {
+		h.Append(Entry{Cmd: c, Status: 0})
+	}
+	if got := h.Search(""); len(got) != 2 || got[0] != "ls -l" || got[1] != "pwd" {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestSuggest(t *testing.T) {
+	dir := t.TempDir()
+	os.Mkdir(filepath.Join(dir, "sub"), 0o755)
+	h := New(filepath.Join(t.TempDir(), "history"))
+	for _, e := range []Entry{
+		{Cmd: "ls -la", Cwd: dir, Status: 0},
+		{Cmd: "ls -l", Cwd: "/elsewhere", Status: 0},
+		{Cmd: "lss", Cwd: dir, Status: 127},
+		{Cmd: "cat sub/gone.txt", Cwd: dir, Status: 0},
+		{Cmd: "cd sub/", Cwd: dir, Status: 0},
+	} {
+		h.Append(e)
+	}
+	tests := []struct{ prefix, want string }{
+		{"ls", "ls -la"}, // same cwd wins over newer elsewhere
+		{"ls -l", "ls -la"},
+		{"cat", ""}, // path no longer exists
+		{"cd ", "cd sub/"},
+		{"ls -la", ""}, // exact match is not a suggestion
+		{"", ""},
+	}
+	for _, tt := range tests {
+		got, _ := h.Suggest(tt.prefix, dir)
+		if got != tt.want {
+			t.Errorf("Suggest(%q) = %q, want %q", tt.prefix, got, tt.want)
+		}
+	}
+}
+
+func TestLoadBash(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "bash_history")
+	os.WriteFile(path, []byte("old plain\n#1700000000\nfor i in 1; do\necho $i\ndone\n#1700000100 extra=meta\nls\n"), 0o600)
+	h := New(filepath.Join(t.TempDir(), "history"))
+	h.LoadBash(path)
+	got := h.Search("")
+	want := []string{"ls", "for i in 1; do\necho $i\ndone", "old plain"}
+	if len(got) != len(want) {
+		t.Fatalf("got %q", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("entry %d = %q, want %q", i, got[i], want[i])
+		}
+	}
+}
