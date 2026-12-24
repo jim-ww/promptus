@@ -202,3 +202,14 @@ func TestSyntaxColors(t *testing.T) {
 		t.Errorf("colors missing:\n%q", out)
 	}
 }
+
+func TestFallbackWhenEditorDies(t *testing.T) {
+	s := start(t, opts{})
+	s.run("kill $__promptus_pid")
+	s.typ("echo still")
+	s.keys("Enter")
+	s.waitFor("\nstill\n$")
+	s.typ("echo works")
+	s.keys("Enter")
+	s.waitFor("\nworks\n$")
+}
