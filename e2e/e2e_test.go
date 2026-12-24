@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -31,6 +32,24 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
+var touchOnce sync.Once
+
+// touchSources opens the module's sources: go test caches results by the
+// files tests open, and the binary is built outside of its view.
+func touchSources() {
+	filepath.WalkDir("..", func(path string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() && (d.Name() == "docs" || strings.HasPrefix(d.Name(), ".")) && path != ".." {
+			return filepath.SkipDir
+		}
+		if ext := filepath.Ext(path); ext == ".go" || ext == ".bash" || d.Name() == "go.mod" {
+			if f, err := os.Open(path); err == nil {
+				f.Close()
+			}
+		}
+		return nil
+	})
+}
+
 // term is a bash session in a private tmux server.
 type term struct {
 	t    *testing.T
@@ -51,6 +70,7 @@ func start(t *testing.T, o opts) *term {
 	if testing.Short() || exe == "" {
 		t.Skip("needs tmux")
 	}
+	touchOnce.Do(touchSources)
 	t.Parallel()
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("needs bash")
