@@ -55,8 +55,8 @@ type session struct {
 	ed   *editor.Editor
 
 	histfile       string
-	histTimestamps bool // HISTTIMEFORMAT set: bash writes timestamps
-	loaded         bool // histories read
+	histTimestamps bool          // HISTTIMEFORMAT set: bash writes timestamps
+	histLoaded     chan struct{} // closed when the histories are read
 	cwd            string
 	prompt         string
 	breaks         string
@@ -94,9 +94,10 @@ func runEditor() error {
 		switch m.Kind {
 		case "config":
 			s.config = parseConfig(m.Body)
-		case "histfile":
+		case "histfile": // at init: read the histories while the user types
 			s.histfile = m.Body
 			s.histTimestamps = len(m.Args) > 0 && m.Args[0] == "1"
+			s.loadHistory()
 		case "widgets":
 			s.widgetKeys = parseWidgets(m.Body)
 		case "cwd":
@@ -107,6 +108,10 @@ func runEditor() error {
 			s.breaks = m.Body
 		case "prompt":
 			s.prompt = m.Body
+		case "commands":
+			if m.Body != "" { // empty: unchanged
+				s.cmds.setShell(splitLines(m.Body), m.Args)
+			}
 		case "edit":
 			if err := s.edit(m); err != nil {
 				return err
@@ -130,27 +135,15 @@ func (s *session) edit(m proto.Msg) error {
 		key = ""
 	}
 	cont := arg(4) == "1" // a line of a command bash is still reading
+	if s.histLoaded == nil {
+		s.loadHistory()
+	}
+	<-s.histLoaded
 	if !cont {
 		s.flushPending(status)
 	}
 
-	if !s.loaded {
-		s.hist.LoadBash(s.histfile, s.histTimestamps) // older than the store's entries
-	}
 	s.hist.Refresh()
-	if !s.loaded {
-		s.loaded = true
-		if s.hist.NeedsCompact() {
-			if err := s.hist.Compact(); err != nil {
-				log.Print(err)
-			}
-		}
-	}
-	if err := s.request("commands", func(m proto.Msg) {
-		s.cmds.setShell(splitLines(m.Body), m.Args)
-	}); err != nil {
-		return err
-	}
 	s.vars = nil
 
 	rc := s.inputrc[vi]
@@ -207,6 +200,22 @@ func (s *session) edit(m proto.Msg) error {
 		s.conn.Send("eof", "")
 	}
 	return s.conn.Flush()
+}
+
+// loadHistory reads bash's history and the store in the background.
+func (s *session) loadHistory() {
+	s.histLoaded = make(chan struct{})
+	go func() {
+		defer close(s.histLoaded)
+		s.hist.LoadBash(s.histfile, s.histTimestamps) // older than the store's entries
+		s.hist.Refresh()
+		if s.hist.NeedsCompact() {
+			if err := s.hist.Compact(); err != nil {
+				log.Print(err)
+			}
+		}
+		s.hist.Prepare()
+	}()
 }
 
 // request asks the glue for state while it waits in the widget.

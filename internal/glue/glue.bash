@@ -6,19 +6,28 @@ __promptus_send() { # kind args body
 }
 
 # one write: settings (PROMPTUS_* variables), cwd, PATH, word breaks,
-# prompt, then the readline buffer, point, exit status of the last command,
-# editing mode and the key that started the editor
+# prompt, shell command names (builtins, keywords, aliases, functions) when
+# they changed, then the readline buffer, point, exit status of the last
+# command, editing mode, the key that started the editor and whether bash is
+# reading the rest of a command
 __promptus_send_edit() { # status key
-	local point=$READLINE_POINT cfg= v mode=emacs
+	local point=$READLINE_POINT cfg= v mode=emacs cmds autocd=0
 	for v in ${!PROMPTUS_@}; do
 		cfg+=$v=${!v}$'\n'
 	done
 	[[ ${NO_COLOR-} ]] && cfg+=NO_COLOR=1$'\n'
 	[[ -o vi ]] && mode=vi
+	__promptus_compgen cmds -b -k -a -A function
+	shopt -q autocd && autocd=1
+	if [[ $autocd$cmds == "$__promptus_cmds" ]]; then
+		cmds= # unchanged
+	else
+		__promptus_cmds=$autocd$cmds
+	fi
 	local LC_ALL=C
-	printf 'config %d\n%scwd %d\n%spath %d\n%swordbreaks %d\n%sprompt %d\n%sedit %d %d %d %s %s %d\n%s' \
+	printf 'config %d\n%scwd %d\n%spath %d\n%swordbreaks %d\n%sprompt %d\n%scommands %d %d\n%sedit %d %d %d %s %s %d\n%s' \
 		"${#cfg}" "$cfg" "${#PWD}" "$PWD" "${#PATH}" "$PATH" "${#COMP_WORDBREAKS}" "$COMP_WORDBREAKS" \
-		"${#__promptus_prompt}" "$__promptus_prompt" \
+		"${#__promptus_prompt}" "$__promptus_prompt" "${#cmds}" "$autocd" "$cmds" \
 		"${#READLINE_LINE}" "$point" "$1" "$mode" "${2:--}" "$__promptus_cont" "$READLINE_LINE" >&"$__promptus_out"
 }
 
@@ -240,7 +249,7 @@ __promptus_edit() { # key lastarg
 		__promptus_disable
 		return
 	fi
-	__promptus_send_edit "$st" "$1" 2>/dev/null || { __promptus_disable; return; }
+	__promptus_send_edit "$st" "$1" 2>/dev/null || { __promptus_disable; __promptus_cmds=; return; }
 	while __promptus_recv; do
 		case $kind in
 		ps0) __promptus_ps0=$body ;;
@@ -260,12 +269,6 @@ __promptus_edit() { # key lastarg
 				kill -INT $$
 			fi
 			return
-			;;
-		commands)
-			__promptus_compgen out -b -k -a -A function
-			local autocd=0
-			shopt -q autocd && autocd=1
-			__promptus_send commands "$autocd" "$out"
 			;;
 		vars)
 			__promptus_compgen out -v
@@ -339,13 +342,18 @@ __promptus_init() {
 
 	# the user's bind -x widgets, before ours exist
 	__promptus_widget_keys=() __promptus_widget_cmds=()
-	local __l
+	local __l __x
+	if ((BASH_VERSINFO[0] > 5 || BASH_VERSINFO[1] >= 3)); then
+		eval '__x=${ bind -X 2>/dev/null; }' # bash 5.3: no fork
+	else
+		__x=$(bind -X 2>/dev/null)
+	fi
 	while IFS= read -r __l; do
 		[[ $__l ]] || continue
 		eval "set -- $__l" 2>/dev/null || continue
 		__promptus_widget_keys+=("$1")
 		__promptus_widget_cmds+=("$2")
-	done <<<"$(bind -X 2>/dev/null)"
+	done <<<"$__x"
 
 	# job control off while starting: the editor must be in bash's process
 	# group to read the terminal
