@@ -229,10 +229,7 @@ func (e *Editor) handleEmacs(k Key) result {
 	case k.Name == "C-d" && len(e.buf) == 0:
 		return resEOF
 	}
-	name, ok := e.sh.Bindings[k.String()]
-	if !ok {
-		name, ok = defaultKeymap[k.String()]
-	}
+	name, ok := e.binding(k)
 	switch {
 	case ok && strings.HasPrefix(name, "\x00"): // macro: its text is inserted
 		e.insert([]rune(name[1:])...)
@@ -242,6 +239,16 @@ func (e *Editor) handleEmacs(k Key) result {
 		e.insert(k.Rune)
 	}
 	return resNone
+}
+
+// binding is the readline function (or "\x00"+macro) bound to k: the user's
+// inputrc first, then readline's defaults.
+func (e *Editor) binding(k Key) (string, bool) {
+	if name, ok := e.sh.Bindings[k.String()]; ok {
+		return name, true
+	}
+	name, ok := defaultKeymap[k.String()]
+	return name, ok
 }
 
 // replyTail matches the rest of a terminal reply (window size, cursor

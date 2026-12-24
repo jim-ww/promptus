@@ -13,6 +13,8 @@ import (
 // entries below the buffer, which previews the selected entry.
 type search struct {
 	query   []rune
+	qpos    int    // cursor in the query
+	last    string // query of the current results
 	orig    []rune // buffer before the search
 	origPos int
 	index   *fuzzy.Index
@@ -32,6 +34,7 @@ func (e *Editor) startSearch() {
 	}
 	s := &search{
 		query:   append([]rune{}, e.buf...),
+		qpos:    len(e.buf),
 		orig:    append([]rune{}, e.buf...),
 		origPos: e.pos,
 		index:   fuzzy.NewIndex(texts),
@@ -43,7 +46,8 @@ func (e *Editor) startSearch() {
 }
 
 func (s *search) update(e *Editor) {
-	s.results = s.index.Filter(string(s.query))
+	s.last = string(s.query)
+	s.results = s.index.Filter(s.last)
 	s.sel, s.scroll = 0, 0
 	s.preview(e)
 }
@@ -57,50 +61,61 @@ func (s *search) preview(e *Editor) {
 	e.pos = len(e.buf)
 }
 
-// searchKey handles a key in search mode.
+// queryEdits are the readline functions that edit the search query.
+var queryEdits = map[string]bool{
+	"beginning-of-line": true, "end-of-line": true, "forward-char": true, "backward-char": true,
+	"forward-word": true, "backward-word": true, "delete-char": true, "backward-delete-char": true,
+	"kill-line": true, "backward-kill-line": true, "unix-line-discard": true, "kill-whole-line": true,
+	"unix-word-rubout": true, "backward-kill-word": true, "kill-word": true, "yank": true,
+	"transpose-chars": true, "upcase-word": true, "downcase-word": true, "capitalize-word": true,
+	"clear-screen": true, "bracketed-paste-begin": true,
+}
+
+// searchKey handles a key in search mode. The query is edited with the same
+// bindings as the line; moving right past its end accepts the selection.
 func (e *Editor) searchKey(k Key) {
 	s := e.search
-	if k.Rune != 0 {
-		s.query = append(s.query, k.Rune)
-		s.update(e)
-		return
+	name, bound := e.binding(k)
+	if !bound {
+		name = ""
 	}
-	switch k.Name {
-	case "backspace", "C-h":
-		if len(s.query) > 0 {
-			s.query = s.query[:len(s.query)-1]
-			s.update(e)
-		}
-	case "C-w":
-		q := strings.TrimRight(string(s.query), " ")
-		if i := strings.LastIndexByte(q, ' '); i >= 0 {
-			s.query = []rune(q[:i+1])
-		} else {
-			s.query = nil
-		}
-		s.update(e)
-	case "C-u":
-		s.query = nil
-		s.update(e)
-	case "down", "C-n", "C-r", "tab":
-		if s.sel+1 < len(s.results) {
-			s.sel++
-			s.preview(e)
-		}
-	case "up", "C-p", "C-s", "shift-tab":
+	atEnd := s.qpos == len(s.query)
+	switch {
+	case k.Name == "esc" || k.Name == "C-c" || name == "abort":
+		e.buf, e.pos = s.orig, s.origPos
+		e.search = nil
+	case name == "accept-line",
+		atEnd && (name == "forward-char" || name == "end-of-line" || name == "forward-word"):
+		e.search = nil // keep the previewed entry in the buffer
+	case k.Name == "shift-tab" || name == "previous-history" || name == "forward-search-history" ||
+		strings.HasPrefix(name, "history-") && strings.HasSuffix(name, "-backward"):
 		if s.sel > 0 {
 			s.sel--
 			s.preview(e)
 		}
-	case "enter", "right", "end", "C-e", "C-f":
-		e.search = nil // keep the previewed entry in the buffer
-	case "esc", "C-g", "C-c":
-		e.buf, e.pos = s.orig, s.origPos
-		e.search = nil
-	case "paste-start":
-		e.paste()
-		s.query = append(s.query, e.buf...)
-		s.update(e)
+	case name == "next-history" || name == "reverse-search-history" || name == "complete" ||
+		name == "menu-complete" || strings.HasPrefix(name, "history-") && strings.HasSuffix(name, "-forward"):
+		if s.sel+1 < len(s.results) {
+			s.sel++
+			s.preview(e)
+		}
+	case queryEdits[name] || strings.HasPrefix(name, "\x00") || name == "" && k.Rune != 0:
+		e.buf, s.query = s.query, e.buf
+		e.pos, s.qpos = s.qpos, e.pos
+		e.ghost = ""
+		switch {
+		case name == "":
+			e.insert(k.Rune)
+		case strings.HasPrefix(name, "\x00"):
+			e.insert([]rune(name[1:])...)
+		default:
+			actions[name](e)
+		}
+		e.buf, s.query = s.query, e.buf
+		e.pos, s.qpos = s.qpos, e.pos
+		if string(s.query) != s.last {
+			s.update(e)
+		}
 	}
 }
 
@@ -111,7 +126,7 @@ func (s *search) lines(cols, maxRows int, th *Theme) ([]string, int) {
 	count := strconv.Itoa(len(s.results)) + "/" + strconv.Itoa(len(s.entries))
 	out := []string{"  " + th[stDim] + "history " + th[stAccent] + "❯ " + th[stPlain] + q +
 		"  " + th[stDim] + count + th[stPlain]}
-	cursor := 2 + stringWidth(searchLabel) + stringWidth(q)
+	cursor := 2 + stringWidth(searchLabel) + stringWidth(string(s.query[:s.qpos]))
 
 	visible := max(min(len(s.results), maxRows-1, 10), 0)
 	if s.sel < s.scroll {
