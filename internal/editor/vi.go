@@ -33,6 +33,14 @@ func (e *Editor) viInsert(pos int) {
 	e.pos = min(max(pos, 0), len(e.buf))
 }
 
+// viControl is readline's vi movement keymap for control keys.
+var viControl = map[string]string{
+	"C-g": "abort", "C-h": "backward-char", "backspace": "backward-char",
+	"C-k": "kill-line", "C-l": "clear-screen", "C-n": "next-history", "C-p": "previous-history",
+	"C-r": "reverse-search-history", "C-s": "forward-search-history", "C-t": "transpose-chars",
+	"C-u": "unix-line-discard", "C-w": "unix-word-rubout", "C-y": "yank", "C-_": "undo",
+}
+
 // viKey handles a key in command mode.
 func (e *Editor) viKey(k Key) result {
 	v := &e.vi
@@ -64,12 +72,19 @@ func (e *Editor) viKey(k Key) result {
 			if len(e.buf) == 0 {
 				return resEOF
 			}
-		case "left", "right", "home", "end", "up", "down":
+		case "left", "right", "home", "end", "up", "down", "delete":
 			return e.handleEmacs(k)
 		case "esc":
 			v.op, v.count = 0, 0
 		}
+		if name, ok := viControl[k.Name]; ok {
+			v.op, v.count = 0, 0
+			return actions[name](e)
+		}
 		return resNone
+	}
+	if k.Rune == ' ' && v.op == 0 {
+		k.Rune = 'l'
 	}
 
 	r := k.Rune

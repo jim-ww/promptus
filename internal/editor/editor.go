@@ -216,6 +216,14 @@ func (e *Editor) dispatch(k Key) result {
 			e.viEnterNormal()
 			return resNone
 		}
+		// Esc typed quickly before a key arrives as Alt+key; readline's
+		// vi-insert keymap leaves those unbound, so it is Esc, then the key
+		if rest, ok := strings.CutPrefix(k.Name, "M-"); ok {
+			if _, bound := e.sh.Bindings[k.String()]; !bound {
+				e.viEnterNormal()
+				return e.viKey(unmeta(rest))
+			}
+		}
 	}
 	return e.handleEmacs(k)
 }
@@ -239,6 +247,20 @@ func (e *Editor) handleEmacs(k Key) result {
 		e.insert(k.Rune)
 	}
 	return resNone
+}
+
+// unmeta is the key named rest ("b", "C-m", "backspace") as decoded alone.
+func unmeta(rest string) Key {
+	if r := []rune(rest); len(r) == 1 {
+		return Key{Rune: r[0]}
+	}
+	switch rest {
+	case "C-m", "C-j":
+		return Key{Name: "enter"}
+	case "C-i":
+		return Key{Name: "tab"}
+	}
+	return Key{Name: rest}
 }
 
 // binding is the readline function (or "\x00"+macro) bound to k: the user's

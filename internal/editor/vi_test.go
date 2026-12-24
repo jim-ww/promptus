@@ -51,6 +51,8 @@ func TestVi(t *testing.T) {
 		{"a.b c", 5, "<esc>0dW", "c", 0},
 		{"a.b c", 5, "<esc>0dw", ".b c", 0},
 		{"one two", 7, "<esc>0cc", "", 0},
+		{"echo hello world", 16, "<M-b>dw", "echo hello ", 10}, // Esc typed fast before b
+		{"echo hello world", 16, "<M-C-h>", "echo hello world", 14},
 	}
 	for _, tt := range tests {
 		e := &Editor{sh: Shell{Vi: true}, buf: []rune(tt.start), pos: tt.pos}
