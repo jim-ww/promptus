@@ -30,10 +30,13 @@ type History struct {
 	offset  int64 // bytes of path already read
 	entries []Entry
 	index   map[string]int // cmd → position in entries
+
+	storeLines int             // entries read from the store
+	storeCmds  map[string]bool // distinct commands in the store
 }
 
 func New(path string) *History {
-	return &History{path: path, index: map[string]int{}}
+	return &History{path: path, index: map[string]int{}, storeCmds: map[string]bool{}}
 }
 
 // LoadBash imports bash's history file. Its entries are older than the store's.
@@ -77,6 +80,9 @@ func (h *History) Refresh() {
 		return
 	}
 	defer f.Close()
+	if st, err := f.Stat(); err == nil && st.Size() < h.offset {
+		h.offset = 0 // compacted by another session; duplicates are merged by add
+	}
 	if _, err := f.Seek(h.offset, io.SeekStart); err != nil {
 		return
 	}
@@ -89,8 +95,77 @@ func (h *History) Refresh() {
 		h.offset += int64(len(line))
 		if e, ok := parse(strings.TrimSuffix(line, "\n")); ok {
 			h.add(e)
+			h.storeLines++
+			h.storeCmds[e.Cmd] = true
 		}
 	}
+}
+
+// NeedsCompact reports whether the store has accumulated many duplicates.
+func (h *History) NeedsCompact() bool {
+	return h.storeLines > 2*len(h.storeCmds)+1000
+}
+
+// Compact rewrites the store keeping only the newest occurrence of each
+// command. Entries appended by other sessions meanwhile are kept: the file is
+// read again just before the rename.
+func (h *History) Compact() error {
+	data, err := os.ReadFile(h.path)
+	if err != nil {
+		return err
+	}
+	for {
+		st, err := os.Stat(h.path)
+		if err != nil {
+			return err
+		}
+		if st.Size() > int64(len(data)) {
+			f, err := os.Open(h.path)
+			if err != nil {
+				return err
+			}
+			more := make([]byte, st.Size()-int64(len(data)))
+			_, err = f.ReadAt(more, int64(len(data)))
+			f.Close()
+			if err != nil {
+				return err
+			}
+			data = append(data, more...)
+		}
+		out := compactLines(data)
+		tmp := h.path + ".tmp"
+		if err := os.WriteFile(tmp, out, 0o600); err != nil {
+			return err
+		}
+		// retry if another session appended while we wrote
+		if st2, err := os.Stat(h.path); err == nil && st2.Size() != st.Size() {
+			continue
+		}
+		if err := os.Rename(tmp, h.path); err != nil {
+			return err
+		}
+		h.offset = int64(len(out))
+		h.storeLines = len(h.storeCmds)
+		return nil
+	}
+}
+
+// compactLines keeps the last occurrence of each command, in file order.
+func compactLines(data []byte) []byte {
+	lines := strings.SplitAfter(string(data), "\n")
+	last := map[string]int{}
+	for i, l := range lines {
+		if e, ok := parse(strings.TrimSuffix(l, "\n")); ok && strings.HasSuffix(l, "\n") {
+			last[e.Cmd] = i
+		}
+	}
+	var b strings.Builder
+	for i, l := range lines {
+		if e, ok := parse(strings.TrimSuffix(l, "\n")); ok && last[e.Cmd] == i {
+			b.WriteString(l)
+		}
+	}
+	return []byte(b.String())
 }
 
 // Append records an entry in memory and in the store.
@@ -116,6 +191,8 @@ func (h *History) Append(e Entry) error {
 		return err
 	}
 	h.offset += int64(len(line))
+	h.storeLines++
+	h.storeCmds[e.Cmd] = true
 	return nil
 }
 

@@ -129,10 +129,17 @@ func (s *session) edit(m proto.Msg) error {
 
 	s.flushPending(status)
 	if !s.loaded {
-		s.hist.LoadBash(s.histfile)
-		s.loaded = true
+		s.hist.LoadBash(s.histfile) // older than the store's entries
 	}
 	s.hist.Refresh()
+	if !s.loaded {
+		s.loaded = true
+		if s.hist.NeedsCompact() {
+			if err := s.hist.Compact(); err != nil {
+				log.Print(err)
+			}
+		}
+	}
 	if err := s.request("commands", func(m proto.Msg) {
 		s.cmds.setShell(splitLines(m.Body), m.Args)
 	}); err != nil {

@@ -84,3 +84,43 @@ func TestLoadBash(t *testing.T) {
 		}
 	}
 }
+
+func TestCompact(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "history")
+	a := New(path)
+	for i := range 2500 {
+		cmd := []string{"ls", "pwd", "make"}[i%3]
+		if err := a.Append(Entry{Cmd: cmd, Status: 0, Time: int64(i)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	b := New(path)
+	b.Refresh()
+	if !b.NeedsCompact() {
+		t.Fatal("no compaction needed")
+	}
+	if err := b.Compact(); err != nil {
+		t.Fatal(err)
+	}
+	c := New(path)
+	c.Refresh()
+	if c.storeLines != 3 {
+		t.Errorf("%d lines after compaction", c.storeLines)
+	}
+	// newest occurrence kept, in order: 2497 pwd, 2498 make, 2499 ls
+	if got := c.Search(""); len(got) != 3 || got[0] != "ls" || got[2] != "pwd" {
+		t.Errorf("got %q", got)
+	}
+	// appends after compaction are still read, also by a session that read
+	// the file before it was compacted
+	a.Append(Entry{Cmd: "newer", Status: 0})
+	b.Refresh()
+	if got := b.Search("new"); len(got) != 1 {
+		t.Errorf("append after compaction not seen: %q", got)
+	}
+	c.Append(Entry{Cmd: "newest", Status: 0})
+	a.Refresh()
+	if got := a.Search("newest"[:4]); len(got) != 2 {
+		t.Errorf("append after compaction not seen: %q", got)
+	}
+}
