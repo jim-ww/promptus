@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"os"
+	"time"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -296,4 +297,27 @@ func TestWidgetBoundAfterInit(t *testing.T) {
 	s.typ("echo")
 	s.keys("C-g")
 	s.waitLast("$ echo later")
+}
+
+func TestDebugTrapNotRunForEditing(t *testing.T) {
+	// the usual prompt timer: started by the DEBUG trap, stopped in
+	// PROMPT_COMMAND; typing must not count
+	s := start(t, opts{
+		before: `PROMPT_COMMAND='st=$?; t=$((SECONDS - ${t0:-$SECONDS})); unset t0'`,
+		after: `trap 't0=${t0:-$SECONDS}; printf "%s\n" "$BASH_COMMAND" >>"$HOME/debug"' DEBUG`,
+	})
+	s.run("true")
+	s.typ("echo $?")
+	time.Sleep(2100 * time.Millisecond)
+	s.keys("Enter")
+	s.waitLast("$")
+	s.run("echo t=$t")
+	s.waitFor("t=0\n")
+	s.run("false")
+	s.run("echo st=$st")
+	s.waitFor("st=1\n") // $? as the user's PROMPT_COMMAND sees it
+	s.run("cat $HOME/debug")
+	if sc := s.screen(); strings.Contains(sc, "__promptus_edit") {
+		t.Errorf("DEBUG trap ran for the editor:\n%s", sc)
+	}
 }

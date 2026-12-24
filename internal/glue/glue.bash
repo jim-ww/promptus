@@ -358,6 +358,15 @@ __promptus_edit() { # key lastarg
 	__promptus_disable
 }
 
+__promptus_status() { return "$__promptus_st"; }
+
+# expanded in PS0: after bash read a command, before it runs
+__promptus_restore_debug() {
+	local t=${__promptus_debug-}
+	__promptus_debug=
+	[[ $t ]] && eval "$t"
+}
+
 # operate-and-get-next: the line the editor left for the next prompt
 __promptus_next() {
 	bind -m emacs '"\C-x\C-_n": set-mark'
@@ -500,7 +509,23 @@ __promptus_init() {
 	((BASH_VERSINFO[0] > 5 || BASH_VERSINFO[1] >= 3)) && __promptus_compgen_v=1
 	[[ ${PROMPTUS_AUTOCD-1} == 1 ]] && shopt -s autocd
 	PROMPT_COMMAND=(${PROMPT_COMMAND[@]+"${PROMPT_COMMAND[@]}"} __promptus_precmd)
+	# bash 5.3: the user's DEBUG trap is off from the start of PROMPT_COMMAND
+	# until PS0 restores it before the command runs, so it does not run for
+	# the widget (bash runs it for bind -x commands) or after the user's
+	# PROMPT_COMMAND (timers stopped there). A prefix of the first entry, at
+	# top level (inside a function ${ } and $() do not see the DEBUG trap),
+	# keeping $? for the user's entries.
+	if ((__promptus_compgen_v)); then
+		local pre='__promptus_st=$? __promptus_debug=${ trap -p DEBUG; }; [[ $__promptus_debug ]] && trap - DEBUG; __promptus_status'
+		if [[ ${PROMPT_COMMAND[0]} == __promptus_precmd ]]; then
+			PROMPT_COMMAND=("$pre" "${PROMPT_COMMAND[@]}")
+		else
+			PROMPT_COMMAND[0]="$pre; ${PROMPT_COMMAND[0]}"
+		fi
+	fi
 	PS0='${__promptus_ps0}'$PS0
+	# bash 5.3 runs ${ ...; } in prompts in the current shell
+	((__promptus_compgen_v)) && PS0='${ __promptus_restore_debug; }'$PS0
 
 	__promptus_bind_macros
 	__promptus_keys=(@KEYS@)
