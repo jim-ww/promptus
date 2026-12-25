@@ -395,7 +395,8 @@ func parseWidgets(body string) (map[string]int, []string) {
 		if !ok {
 			continue
 		}
-		cmd, _, ok := quoted(strings.TrimLeft(rest, " \t"))
+		// bash 5.3: "seq" "cmd"; before: "seq": "cmd"
+		cmd, _, ok := quoted(strings.TrimLeft(strings.TrimPrefix(rest, ":"), " \t"))
 		if !ok {
 			continue
 		}
