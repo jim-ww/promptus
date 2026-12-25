@@ -56,9 +56,11 @@ func (p *parser) peek(k int) rune {
 }
 
 // at reports whether the buffer continues with s (ASCII).
-func (p *parser) at(s string) bool {
+func (p *parser) at(s string) bool { return p.atPos(p.i, s) }
+
+func (p *parser) atPos(i int, s string) bool {
 	for k := 0; k < len(s); k++ {
-		if p.peek(k) != rune(s[k]) {
+		if i+k >= len(p.buf) || p.buf[i+k] != rune(s[k]) {
 			return false
 		}
 	}
@@ -149,11 +151,7 @@ func (p *parser) command(stop rune) {
 		return
 	}
 	if p.buf[p.i] == '(' {
-		p.mark(1, stOperator)
-		p.list(')')
-		if p.i < len(p.buf) && p.buf[p.i] == ')' {
-			p.mark(1, stOperator)
-		}
+		p.group(1, ')')
 		return
 	}
 	named := false
@@ -169,7 +167,7 @@ func (p *parser) command(stop rune) {
 			return
 		case p.at("<(") || p.at(">("):
 			start := p.i
-			p.procSubst()
+			p.group(2, ')')
 			p.word(stop)
 			if !named {
 				p.commandName(start)
@@ -200,19 +198,26 @@ func (p *parser) command(stop rune) {
 			return
 		}
 		named = true
-		// function definition: name ( )
-		j := p.skip(p.i)
-		if j < len(p.buf) && p.buf[j] == '(' {
-			if k := p.skip(j + 1); k < len(p.buf) && p.buf[k] == ')' {
-				fill(p.st, start, p.i, stCommand)
-				p.st[j], p.st[k] = stOperator, stOperator
-				p.i = k + 1
-				return
-			}
+		if end := p.i; p.parens() { // function definition: name ( )
+			fill(p.st, start, end, stCommand)
+			return
 		}
 		p.commandName(start)
 		p.cmd = unescape(w)
 	}
+}
+
+// parens scans the ( ) after a function name, if there.
+func (p *parser) parens() bool {
+	j := p.skip(p.i)
+	if j < len(p.buf) && p.buf[j] == '(' {
+		if k := p.skip(j + 1); k < len(p.buf) && p.buf[k] == ')' {
+			p.st[j], p.st[k] = stOperator, stOperator
+			p.i = k + 1
+			return true
+		}
+	}
+	return false
 }
 
 // skip returns the position after blanks from i.
@@ -272,12 +277,7 @@ func (p *parser) keyword(start int, w string, stop rune) {
 	case "function":
 		_, s := p.nextWord(stop)
 		fill(p.st, s, p.i, stCommand)
-		if j := p.skip(p.i); j < len(p.buf) && p.buf[j] == '(' {
-			if k := p.skip(j + 1); k < len(p.buf) && p.buf[k] == ')' {
-				p.st[j], p.st[k] = stOperator, stOperator
-				p.i = k + 1
-			}
-		}
+		p.parens()
 	case "time":
 		save := p.i
 		if w, s := p.nextWord(stop); strings.HasPrefix(w, "-") {
@@ -417,14 +417,7 @@ func (p *parser) redirection(stop rune) bool {
 	}
 	op := ""
 	for _, o := range redirOps {
-		ok := true
-		for k, r := range o {
-			if j+k >= len(p.buf) || p.buf[j+k] != r {
-				ok = false
-				break
-			}
-		}
-		if ok {
+		if p.atPos(j, o) {
 			op = o
 			break
 		}
@@ -449,13 +442,9 @@ func (p *parser) redirection(stop rune) bool {
 	default:
 		switch p.h.redirTarget(op, target) {
 		case targetExists:
-			underline(p.st, s, p.i)
+			fillPlain(p.st, s, p.i, stPath)
 		case targetBad:
-			for k := s; k < p.i; k++ {
-				if p.st[k] == stPlain {
-					p.st[k] = stError
-				}
-			}
+			fillPlain(p.st, s, p.i, stError)
 		}
 	}
 	return true
@@ -508,7 +497,7 @@ func (p *parser) part(stop rune) {
 	case '"':
 		p.double()
 	case '`':
-		p.backquote()
+		p.group(1, '`')
 	case '$':
 		p.dollar()
 	default:
@@ -545,7 +534,7 @@ func (p *parser) double() {
 				p.mark(1, stString)
 			}
 		case '`':
-			p.backquote()
+			p.group(1, '`')
 		default:
 			p.mark(1, stString)
 		}
@@ -553,17 +542,11 @@ func (p *parser) double() {
 	p.mark(1, stString)
 }
 
-func (p *parser) backquote() {
-	p.mark(1, stOperator)
-	p.list('`')
-	if p.i < len(p.buf) {
-		p.mark(1, stOperator)
-	}
-}
-
-func (p *parser) procSubst() {
-	p.mark(2, stOperator)
-	p.list(')')
+// group scans an opener of n runes, a list, and its closer: subshells,
+// process and command substitutions.
+func (p *parser) group(n int, closer rune) {
+	p.mark(n, stOperator)
+	p.list(closer)
 	if p.i < len(p.buf) {
 		p.mark(1, stOperator)
 	}
@@ -575,11 +558,7 @@ func (p *parser) dollar() {
 	case next == '(' && p.peek(2) == '(':
 		p.arith("$((")
 	case next == '(':
-		p.mark(2, stOperator)
-		p.list(')')
-		if p.i < len(p.buf) {
-			p.mark(1, stOperator)
-		}
+		p.group(2, ')')
 	case next == '{':
 		start := p.i
 		depth := 0
@@ -634,22 +613,14 @@ func (p *parser) commandName(start int) {
 	if !p.h.isCommand(unescape(w)) {
 		s = stError
 	}
-	for k := start; k < p.i; k++ {
-		if p.st[k] == stPlain {
-			p.st[k] = s
-		}
-	}
+	fillPlain(p.st, start, p.i, s)
 }
 
 func (p *parser) argument(start int, w string) {
 	if p.cmd == "cd" && !p.cdArg && (!strings.HasPrefix(w, "-") || w == "-") {
 		p.cdArg = true
 		if dir, ok := p.h.cdDir(w); ok && !dir && w != "-" {
-			for k := start; k < p.i; k++ {
-				if p.st[k] == stPlain {
-					p.st[k] = stError
-				}
-			}
+			fillPlain(p.st, start, p.i, stError)
 			return
 		}
 	}
@@ -657,15 +628,15 @@ func (p *parser) argument(start int, w string) {
 	case strings.HasPrefix(w, "-"):
 		fill(p.st, start, p.i, stOption)
 	case p.h.pathExists(w):
-		underline(p.st, start, p.i)
+		fillPlain(p.st, start, p.i, stPath)
 	}
 }
 
-// underline marks the plain runes of a word naming an existing path.
-func underline(st []style, i, j int) {
+// fillPlain styles the runes of st[i:j] that have no style yet.
+func fillPlain(st []style, i, j int, s style) {
 	for k := i; k < j; k++ {
 		if st[k] == stPlain {
-			st[k] = stPath
+			st[k] = s
 		}
 	}
 }
