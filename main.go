@@ -7,6 +7,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
@@ -20,11 +21,27 @@ import (
 	"github.com/jim-ww/promptus/internal/tty"
 )
 
+// version is set at build time: -ldflags "-X main.version=v1.2.3"
+// (goreleaser and the nix flake do).
+var version = ""
+
+func versionString() string {
+	if version != "" {
+		return version
+	}
+	if bi, ok := debug.ReadBuildInfo(); ok && bi.Main.Version != "" {
+		return bi.Main.Version // go install ...@v1.2.3, or a pseudo-version
+	}
+	return "(devel)"
+}
+
 func main() {
 	if len(os.Args) < 2 {
 		usage()
 	}
 	switch os.Args[1] {
+	case "-v", "--version", "version":
+		fmt.Println("promptus", versionString())
 	case "init":
 		if len(os.Args) < 3 || os.Args[2] != "bash" {
 			usage()
@@ -633,7 +650,7 @@ func stateDir() string {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: promptus init bash")
+	fmt.Fprintln(os.Stderr, "usage: promptus init bash | --version")
 	os.Exit(2)
 }
 
