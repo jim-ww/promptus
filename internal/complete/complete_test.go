@@ -125,3 +125,77 @@ func TestSuggest(t *testing.T) {
 		}
 	}
 }
+
+func TestForced(t *testing.T) {
+	src := setup(t)
+	src.Compgen = func(action, word string) []string {
+		switch action {
+		case "-u":
+			return []string{"root"}
+		case "-A hostname":
+			return []string{"localhost"}
+		case "-G":
+			m, _ := filepath.Glob(filepath.Join(src.Cwd, word))
+			for i := range m {
+				m[i] = filepath.Base(m[i])
+			}
+			return m
+		}
+		return nil
+	}
+	tests := []struct {
+		kind, line string
+		want       string
+	}{
+		{"file", "x ma", "main.go "},
+		{"command", "x l", "ls ,lsblk "},
+		{"variable", "x $P", "$PATH"},
+		{"user", "x ~r", "~root/"},
+		{"user", "x r", "root "},
+		{"host", "x a@lo", "a@localhost "},
+		{"glob", "x do", "docs/"},
+		{"glob-expand", "x m*", "main.go "},
+		{"nope", "x m", ""},
+	}
+	for _, tt := range tests {
+		_, cands := Forced([]rune(tt.line), len(tt.line), src, tt.kind)
+		if got := inserts(cands); got != tt.want {
+			t.Errorf("%s %q: got %q, want %q", tt.kind, tt.line, got, tt.want)
+		}
+	}
+	src.Compgen = nil // run in bash: nothing without it
+	for _, kind := range []string{"user", "host", "glob"} {
+		if _, cands := Forced([]rune("x a"), 3, src, kind); cands != nil {
+			t.Errorf("%s without compgen: %q", kind, inserts(cands))
+		}
+	}
+}
+
+func TestHome(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	os.Mkdir(filepath.Join(home, "my dir"), 0o755)
+	os.WriteFile(filepath.Join(home, "my dir", "f"), nil, 0o644)
+	src := setup(t)
+	for line, want := range map[string]string{
+		"cat ~/my":        `~/my\ dir/`,
+		"cat ~/my\\ dir/": `~/my\ dir/f `,
+		"cat ~nouser/x":   "",
+	} {
+		if _, cands := Complete([]rune(line), len([]rune(line)), src); inserts(cands) != want {
+			t.Errorf("%q: got %q, want %q", line, inserts(cands), want)
+		}
+	}
+	if got := HomeOf(""); got != home {
+		t.Errorf("HomeOf(\"\") = %q", got)
+	}
+	if got := HomeOf("root"); got == "" {
+		t.Error("no home for root")
+	}
+	if got := HomeOf("no-such-user-x"); got != "" {
+		t.Errorf("unknown user: %q", got)
+	}
+	if got := expandHome("~root/x"); got != filepath.Join(HomeOf("root"), "x")+"/" {
+		t.Errorf("expandHome(~root/x) = %q", got)
+	}
+}

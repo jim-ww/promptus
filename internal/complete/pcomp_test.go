@@ -32,6 +32,15 @@ var pcompCases = []struct {
 	{"mycmd a >out e", "mycmd", "e", "out", "mycmd a >out e", 14, 4, []string{"mycmd", "a", ">", "out", "e"}},
 	{"{ mycmd f", "mycmd", "f", "mycmd", "mycmd f", 7, 1, []string{"mycmd", "f"}},
 	{"mycmd  two  spaces", "mycmd", "spaces", "two", "mycmd  two  spaces", 18, 2, []string{"mycmd", "two", "spaces"}},
+	{"mycmd $'a b' c", "mycmd", "c", "$'a b'", "mycmd $'a b' c", 14, 2, []string{"mycmd", "$'a b'", "c"}},
+	{"mycmd \"a `b c` d\" e", "mycmd", "e", "\"a `b c` d\"", "mycmd \"a `b c` d\" e", 19, 2, []string{"mycmd", "\"a `b c` d\"", "e"}},
+	{"mycmd ${x:-a b} h", "mycmd", "h", "${x:-a b}", "mycmd ${x:-a b} h", 17, 2, []string{"mycmd", "${x:-a b}", "h"}},
+	{`mycmd "a \"b c" i`, "mycmd", "i", `"a \"b c"`, `mycmd "a \"b c" i`, 17, 2, []string{"mycmd", `"a \"b c"`, "i"}},
+	{"mycmd 'a''b c' j", "mycmd", "j", "'a''b c'", "mycmd 'a''b c' j", 16, 2, []string{"mycmd", "'a''b c'", "j"}},
+	{`mycmd $(echo ")") k`, "mycmd", "k", `$(echo ")")`, `mycmd $(echo ")") k`, 19, 2, []string{"mycmd", `$(echo ")")`, "k"}},
+	{`mycmd a\"b l`, "mycmd", "l", `a\"b`, `mycmd a\"b l`, 12, 2, []string{"mycmd", `a\"b`, "l"}},
+	{"mycmd ${a[1]} m", "mycmd", "m", "${a[1]}", "mycmd ${a[1]} m", 15, 2, []string{"mycmd", "${a[1]}", "m"}},
+	{"mycmd $((1 + 2)) n", "mycmd", "n", "$((1 + 2))", "mycmd $((1 + 2)) n", 18, 2, []string{"mycmd", "$((1 + 2))", "n"}},
 }
 
 func TestPrepareMatchesBash(t *testing.T) {
