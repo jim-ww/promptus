@@ -48,6 +48,10 @@ func TestSyntaxStyles(t *testing.T) {
 		{"! nope", "c.eeee"},
 		{"echo a\\\n  ls", "cccc........"},
 		{"echo a &>/dev/null", "cccc...ooppppppppp"},
+		{"echo a)", "cccc..e"},   // nothing open
+		{"(echo a)", "occcc..o"}, // a subshell
+		{"echo $(ls)", "cccc.oocco"},
+		{"case x in a) ls;; esac", "cccc...cc..o.ccoo.cccc"},
 	}
 	for _, tt := range tests {
 		st := h.styles([]rune(tt.in))
@@ -85,5 +89,12 @@ func BenchmarkSyntax(b *testing.B) {
 	buf := []rune(`for f in *.go; do if [[ -f "$f" ]]; then echo "$(wc -l < "$f") $f" | grep -v x 2>&1; fi; done # count`)
 	for b.Loop() {
 		h.styles(buf)
+	}
+}
+
+func TestSyntaxContinued(t *testing.T) {
+	h := &highlighter{isCommand: func(string) bool { return true }, paths: map[string]bool{}, continued: true}
+	if st := h.styles([]rune("echo a)")); st[6] != stOperator {
+		t.Errorf("a ) on a continuation line: %v", st[6])
 	}
 }

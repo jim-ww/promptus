@@ -18,6 +18,7 @@ import (
 // Shell is the editor's view of bash state.
 type Shell struct {
 	Cwd       string
+	Continued bool // a line of a command bash is still reading (PS2)
 	IsCommand func(name string) bool
 	Commands  func() []string
 	Vars      func() []string
@@ -158,7 +159,7 @@ func (e *Editor) Edit(sh Shell, prompt, line string, point int, key string) (str
 	}
 	e.sh = sh
 	e.theme = sh.Theme
-	e.hl = &highlighter{isCommand: sh.IsCommand, cwd: sh.Cwd, paths: map[string]bool{}}
+	e.hl = &highlighter{isCommand: sh.IsCommand, cwd: sh.Cwd, paths: map[string]bool{}, continued: sh.Continued}
 	e.prompt, e.promptWidth = visible(prompt)
 	e.buf = []rune(line)
 	e.pos = min(max(point, 0), len(e.buf))

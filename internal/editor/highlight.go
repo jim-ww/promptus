@@ -96,6 +96,7 @@ type highlighter struct {
 	isCommand func(string) bool
 	cwd       string
 	paths     map[string]bool // cache of path existence for this edit
+	continued bool            // a continuation line: earlier lines are not known
 }
 
 func (h *highlighter) pathExists(w string) bool {

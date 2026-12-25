@@ -119,7 +119,12 @@ func (p *parser) list(stop rune) {
 		case r == ';' || r == '|' || r == '&' && !p.at("&>"):
 			p.mark(1, stOperator)
 		case r == ')':
-			p.mark(1, stOperator)
+			// nothing open: a syntax error, unless opened on an earlier line
+			if p.h.continued {
+				p.mark(1, stOperator)
+			} else {
+				p.mark(1, stError)
+			}
 		case len(p.cases) > 0 && p.cases[len(p.cases)-1]:
 			p.patterns(stop)
 		default:

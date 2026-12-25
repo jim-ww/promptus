@@ -221,6 +221,7 @@ func (s *session) edit(m proto.Msg) error {
 	}
 	if cont {
 		sh.Programmable = nil // bash uses compspecs only at PS1
+		sh.Continued = true
 	}
 	line, out, ps0, err := s.ed.Edit(sh, s.prompt, m.Body, point, key)
 	if err != nil {
