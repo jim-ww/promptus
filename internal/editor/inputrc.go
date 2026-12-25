@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/jim-ww/promptus/internal/paths"
 )
 
 // Inputrc holds the editor's key bindings and readline settings.
@@ -147,11 +149,7 @@ func (rc *Inputrc) parse(data, dir string, vi bool, depth int, onlyOwn bool) {
 				}
 			case "$include":
 				if ok, own := conds(); ok && len(f) > 1 {
-					p := expandTilde(f[1])
-					if !filepath.IsAbs(p) {
-						p = filepath.Join(dir, p)
-					}
-					rc.read(p, vi, depth+1, onlyOwn && !own)
+					rc.read(paths.Abs(f[1], dir), vi, depth+1, onlyOwn && !own)
 				}
 			}
 			continue
@@ -272,12 +270,4 @@ func keyName(n string) string {
 		return `\t`
 	}
 	return n
-}
-
-func expandTilde(p string) string {
-	if strings.HasPrefix(p, "~/") {
-		home, _ := os.UserHomeDir()
-		return filepath.Join(home, p[2:])
-	}
-	return p
 }

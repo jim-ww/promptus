@@ -18,6 +18,7 @@ import (
 	"github.com/jim-ww/promptus/internal/editor"
 	"github.com/jim-ww/promptus/internal/glue"
 	"github.com/jim-ww/promptus/internal/history"
+	"github.com/jim-ww/promptus/internal/paths"
 	"github.com/jim-ww/promptus/internal/proto"
 	"github.com/jim-ww/promptus/internal/tty"
 )
@@ -549,14 +550,7 @@ func (s *session) isCommand(name string) bool {
 	if !strings.Contains(name, "/") && !s.cmds.autocd {
 		return false
 	}
-	p := name
-	if strings.HasPrefix(p, "~/") {
-		home, _ := os.UserHomeDir()
-		p = filepath.Join(home, p[2:])
-	} else if !filepath.IsAbs(p) {
-		p = filepath.Join(s.cwd, p)
-	}
-	st, err := os.Stat(p)
+	st, err := os.Stat(paths.Abs(name, s.cwd))
 	if err != nil {
 		return false
 	}

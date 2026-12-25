@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/jim-ww/promptus/internal/paths"
 	"golang.org/x/sys/unix"
 )
 
@@ -159,14 +160,7 @@ func mentions(buf []rune) map[string]bool {
 
 // resolve is the path a literal word names, relative to cwd.
 func (h *highlighter) resolve(w string) string {
-	p := unescape(w)
-	if strings.HasPrefix(p, "~/") {
-		home, _ := os.UserHomeDir()
-		p = filepath.Join(home, p[2:])
-	} else if !filepath.IsAbs(p) {
-		p = filepath.Join(h.cwd, p)
-	}
-	return p
+	return paths.Abs(unescape(w), h.cwd)
 }
 
 // cdDir reports whether cd can change to the directory w names: absolute,

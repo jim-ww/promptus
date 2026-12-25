@@ -18,6 +18,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/jim-ww/promptus/internal/paths"
 )
 
 type Entry struct {
@@ -484,14 +486,7 @@ func pathsExist(cmd, cwd string) bool {
 		if strings.HasPrefix(w, "-") || !strings.ContainsAny(w, "/") {
 			continue
 		}
-		p := w
-		if strings.HasPrefix(p, "~/") {
-			home, _ := os.UserHomeDir()
-			p = filepath.Join(home, p[2:])
-		} else if !filepath.IsAbs(p) {
-			p = filepath.Join(cwd, p)
-		}
-		if _, err := os.Lstat(p); err != nil {
+		if _, err := os.Lstat(paths.Abs(w, cwd)); err != nil {
 			return false
 		}
 	}
