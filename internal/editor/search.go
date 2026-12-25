@@ -77,7 +77,7 @@ var queryEdits = map[string]bool{
 // bindings as the line; moving right past its end accepts the selection.
 func (e *Editor) searchKey(k Key) {
 	s := e.search
-	name, bound := e.binding(k)
+	name, bound := e.binding(k.String())
 	if !bound {
 		name = ""
 	}

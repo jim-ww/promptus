@@ -8,6 +8,13 @@ import (
 	"testing"
 )
 
+func Match(query, text string) (score int, pos []int, ok bool) {
+	qs, fold := parseQuery(query)
+	return matchText(qs, text, nil, fold, true)
+}
+
+func Filter(query string, texts []string) []Result { return NewIndex(texts).Filter(query) }
+
 func TestMatch(t *testing.T) {
 	tests := []struct {
 		query, text string

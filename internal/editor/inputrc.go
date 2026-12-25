@@ -23,7 +23,7 @@ func FromBash(keymap, vars string, vi bool) Inputrc {
 		if line == "" || line[0] != '"' {
 			continue // comments: unbound functions
 		}
-		key, fn, ok := parseBinding(line)
+		key, fn, ok := ParseBinding(line)
 		if !ok || strings.HasPrefix(fn, "\x00\x18\x1f") {
 			continue // promptus' own macros (\C-x\C-_...)
 		}
@@ -57,7 +57,7 @@ func ParseKeymap(text string) map[string]string {
 		if line == "" || line[0] != '"' {
 			continue
 		}
-		if key, fn, ok := parseBinding(line); ok {
+		if key, fn, ok := ParseBinding(line); ok {
 			if name := SeqName(key); name != "" {
 				m[name] = fn
 			}
@@ -65,10 +65,6 @@ func ParseKeymap(text string) map[string]string {
 	}
 	return m
 }
-
-// ParseBinding splits a binding line: `"keyseq": function` or a macro,
-// returned as "\x00"+text.
-func ParseBinding(line string) (key, fn string, ok bool) { return parseBinding(line) }
 
 // LoadInputrc reads readline's init file like readline does, for when
 // bash's keymaps are not known.
@@ -185,7 +181,7 @@ func (rc *Inputrc) parse(data, dir string, vi bool, depth int, onlyOwn bool) {
 		if keymap != "emacs" && keymap != "vi-insert" && keymap != "vi" {
 			continue
 		}
-		key, fn, ok := parseBinding(line)
+		key, fn, ok := ParseBinding(line)
 		if !ok {
 			continue
 		}
@@ -211,9 +207,9 @@ func evalCond(c string, vi bool) bool {
 	return strings.EqualFold(c, "bash") || strings.EqualFold(c, "promptus")
 }
 
-// parseBinding splits `"keyseq": function` or `Control-x: function`; a
+// ParseBinding splits `"keyseq": function` or `Control-x: function`; a
 // quoted right side is a macro, returned as "\x00"+text.
-func parseBinding(line string) (key, fn string, ok bool) {
+func ParseBinding(line string) (key, fn string, ok bool) {
 	if line[0] == '"' {
 		end := 1
 		for end < len(line) && line[end] != '"' {

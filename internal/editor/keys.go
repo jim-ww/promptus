@@ -17,8 +17,6 @@ type Key struct {
 	raw  byte   // the byte of a backspace key
 }
 
-func lastByte(k Key) byte { return k.raw }
-
 // eraseByte is the tty's erase character (VERASE): what Backspace sends.
 var eraseByte byte = 0x7f
 
@@ -26,7 +24,7 @@ var eraseByte byte = 0x7f
 // Ctrl+Backspace, which it is in most terminals; for typed keys and for key
 // sequences in bindings alike.
 func eraseKey(k Key) Key {
-	if k.Name == "backspace" && lastByte(k) != eraseByte {
+	if k.Name == "backspace" && k.raw != eraseByte {
 		k.Name = "C-backspace"
 	}
 	return k
@@ -202,17 +200,6 @@ func (s *bytesSource) ReadByteTimeout(int) (byte, bool, error) {
 	c := s.b[0]
 	s.b = s.b[1:]
 	return c, true, nil
-}
-
-// KeyFromSeq converts a readline key sequence ("\C-t", "\ec", "\e[A") to
-// the key the editor decodes for the same bytes; ok is false if the
-// sequence is more than one key.
-func KeyFromSeq(seq string) (Key, bool) {
-	ks := KeysFromSeq(seq)
-	if len(ks) != 1 {
-		return Key{}, false
-	}
-	return ks[0], true
 }
 
 // KeysFromSeq converts a readline key sequence to the keys the editor

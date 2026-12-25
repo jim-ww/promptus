@@ -118,7 +118,7 @@ func (h *History) Refresh() {
 	// entries are substrings of one string: no allocation per line
 	data := string(b[:bytes.LastIndexByte(b, '\n')+1]) // a partial last line is read again next time
 	h.offset += int64(len(data))
-	if h.index == nil || len(h.index) == 0 {
+	if len(h.index) == 0 {
 		n := strings.Count(data, "\n")
 		h.index = make(map[string]int, n)
 		h.entries = make([]Entry, 0, n)
@@ -472,18 +472,6 @@ func (h *History) At(pos int) (string, bool) {
 		return "", false
 	}
 	return h.entries[pos].Cmd, true
-}
-
-// Search returns history entries containing query, newest first.
-func (h *History) Search(query string) []string {
-	var out []string
-	for i := len(h.entries) - 1; i >= 0; i-- {
-		e := &h.entries[i]
-		if e.Cmd != "" && e.Cmd != query && strings.Contains(e.Cmd, query) {
-			out = append(out, e.Cmd)
-		}
-	}
-	return out
 }
 
 // Entries returns all entries, newest first.

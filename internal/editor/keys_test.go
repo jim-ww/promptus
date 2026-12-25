@@ -4,6 +4,16 @@ package editor
 
 import "testing"
 
+// KeyFromSeq converts a readline key sequence to the key the editor
+// decodes for the same bytes; ok is false if the sequence is more than one key.
+func KeyFromSeq(seq string) (Key, bool) {
+	ks := KeysFromSeq(seq)
+	if len(ks) != 1 {
+		return Key{}, false
+	}
+	return ks[0], true
+}
+
 func TestKeyFromSeq(t *testing.T) {
 	tests := []struct {
 		seq  string

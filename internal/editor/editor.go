@@ -368,7 +368,7 @@ func (e *Editor) handleEmacs(k Key) result {
 	case k.Name == "C-d" && len(e.buf) == 0:
 		return resEOF
 	}
-	name, _ := e.binding(k)
+	name, _ := e.binding(k.String())
 	e.keyseqDone = []string{k.String()}
 	return e.run(name, k)
 }
@@ -483,7 +483,7 @@ func (e *Editor) bound(seq string) bool {
 	if _, ok := e.sh.Widgets[seq]; ok {
 		return true
 	}
-	_, ok := e.bindingSeq(seq)
+	_, ok := e.binding(seq)
 	return ok
 }
 
@@ -493,16 +493,8 @@ func (e *Editor) runSeq(seq string) result {
 		e.runWidget(i)
 		return resNone
 	}
-	name, _ := e.bindingSeq(seq)
+	name, _ := e.binding(seq)
 	return e.run(name, Key{})
-}
-
-func (e *Editor) bindingSeq(seq string) (string, bool) {
-	if name, ok := e.sh.Bindings[seq]; ok {
-		return name, true
-	}
-	name, ok := defaultKeymap[seq]
-	return name, ok
 }
 
 // editAndExecute edits the line in the user's editor and runs the result,
@@ -528,13 +520,13 @@ func (e *Editor) editAndExecute() result {
 	return resAccept
 }
 
-// binding is the readline function (or "\x00"+macro) bound to k: the user's
-// inputrc first, then readline's defaults.
-func (e *Editor) binding(k Key) (string, bool) {
-	if name, ok := e.sh.Bindings[k.String()]; ok {
+// binding is the readline function (or "\x00"+macro) bound to a key or key
+// sequence name: the user's inputrc first, then readline's defaults.
+func (e *Editor) binding(seq string) (string, bool) {
+	if name, ok := e.sh.Bindings[seq]; ok {
 		return name, true
 	}
-	name, ok := defaultKeymap[k.String()]
+	name, ok := defaultKeymap[seq]
 	return name, ok
 }
 

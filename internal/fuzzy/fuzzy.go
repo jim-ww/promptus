@@ -22,14 +22,8 @@ const (
 	penaltyGapExtend = 1
 )
 
-// Match scores text against query. Space-separated terms must all match.
-// Matching is case-insensitive unless the query has uppercase letters.
-// pos are the matched rune indices in text, ascending.
-func Match(query, text string) (score int, pos []int, ok bool) {
-	qs, fold := parseQuery(query)
-	return matchText(qs, text, nil, fold, true)
-}
-
+// parseQuery splits a query into terms, which must all match. Matching is
+// case-insensitive unless the query has uppercase letters.
 func parseQuery(query string) ([][]rune, bool) {
 	terms := strings.Fields(query)
 	qs := make([][]rune, len(terms))
@@ -162,12 +156,6 @@ type Result struct {
 	Text  string
 	Score int
 	Index int // position in the texts given to the index
-}
-
-// Filter matches texts (given newest first) against query and returns them
-// best first; equal scores keep the input order.
-func Filter(query string, texts []string) []Result {
-	return NewIndex(texts).Filter(query)
 }
 
 // Index holds texts prepared for repeated filtering while a query is typed.

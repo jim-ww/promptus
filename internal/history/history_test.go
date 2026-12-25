@@ -9,6 +9,18 @@ import (
 	"testing"
 )
 
+// Search returns history entries containing query, newest first.
+func (h *History) Search(query string) []string {
+	var out []string
+	for pos := -1; ; {
+		cmd, p, ok := h.Older(query, pos)
+		if !ok {
+			return out
+		}
+		out, pos = append(out, cmd), p
+	}
+}
+
 func TestEscapeRoundTrip(t *testing.T) {
 	for _, s := range []string{"", "plain", "a\tb", "multi\nline", `back\slash`, "\\n literal"} {
 		if got := unescape(escape(s)); got != s {

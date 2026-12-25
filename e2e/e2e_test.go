@@ -165,12 +165,6 @@ func (s *term) screen() string {
 	return strings.TrimRight(string(out), "\n ")
 }
 
-// last is the last non-empty screen line.
-func (s *term) last() string {
-	lines := strings.Split(s.screen(), "\n")
-	return strings.TrimRight(lines[len(lines)-1], " ")
-}
-
 // cursor is the cursor position (column, row).
 func (s *term) cursor() (int, int) {
 	var x, y int
