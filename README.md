@@ -1,0 +1,98 @@
+# promptus
+
+Fish-like interactive editing for bash: syntax highlighting, autosuggestions
+from history, a completion menu, and fuzzy history search, with no
+configuration needed.
+
+Bash still parses and runs every command, so scripts, aliases, traps and
+`bind` keep working as in plain bash. promptus only replaces line editing.
+Completion uses bash's own completion scripts (bash-completion is loaded if
+installed), and key bindings come from your inputrc and `bind` commands.
+
+Requires bash 5.1 or later on Linux. With bash 5.3, a DEBUG trap no longer
+runs while you type.
+
+## Install
+
+```sh
+go install github.com/jim-ww/promptus@latest
+```
+
+Or use the Nix flake (`packages.default`, `homeManagerModules.default`):
+
+```nix
+programs.promptus = {
+  enable = true;
+  settings.HL_COMMAND = "1;32"; # PROMPTUS_HL_COMMAND
+};
+```
+
+## Setup
+
+Add this as the **last** line of `~/.bashrc`:
+
+```sh
+eval "$(promptus init bash)"
+```
+
+Keep it last: `PROMPT_COMMAND` and `bind -x` shortcuts set before it are
+kept.
+
+## Usage
+
+- **Suggestions**: as you type, a matching history entry appears in grey.
+  Right arrow or End accepts it; Alt-f accepts one word.
+- **Tab**: completes, or opens a menu when there are several matches.
+  Files are listed for any command.
+- **Up/Down**: search history for entries containing what you typed.
+- **Ctrl-R**: fuzzy history search.
+- **Ctrl-Backspace**: deletes a word.
+- **autocd**: type a directory name to `cd` into it.
+
+vi mode (`set -o vi`) uses bash's vi keymaps.
+
+## Configuration
+
+Settings are shell variables. They take effect at the next prompt.
+
+| Variable | Default | |
+|---|---|---|
+| `PROMPTUS_AUTOSUGGEST` | `1` | `0` turns off suggestions |
+| `PROMPTUS_AUTOCD` | `1` | `0` leaves bash's `autocd` setting alone |
+| `PROMPTUS_BASH_COMPLETION` | `1` | `0` skips loading bash-completion (set it before `init`) |
+| `PROMPTUS_HL_COMMAND` | `32` | Colors, as SGR parameters (`1;32` is bold green) |
+| `PROMPTUS_HL_ERROR` | `31` | |
+| `PROMPTUS_HL_OPERATOR` | `36` | |
+| `PROMPTUS_HL_STRING` | `33` | |
+| `PROMPTUS_HL_VARIABLE` | `35` | |
+| `PROMPTUS_HL_COMMENT` | `90` | |
+| `PROMPTUS_HL_PATH` | `4` | |
+| `PROMPTUS_HL_OPTION` | `34` | |
+| `PROMPTUS_HL_SUGGESTION` | `90` | |
+| `PROMPTUS_MENU_SELECTED` | `7` | |
+| `PROMPTUS_MENU_DIR` | `34` | |
+| `PROMPTUS_SEARCH_MATCH` | `1;36` | |
+| `PROMPTUS_SEARCH_ACCENT` | `35` | |
+
+If `NO_COLOR` is set, colors are turned off.
+
+To bind keys only for promptus, put them in an `$if promptus` block in
+inputrc. promptus adds two functions you can bind: `accept-suggestion` and
+`accept-suggestion-word`.
+
+```
+$if promptus
+"\C-e": accept-suggestion
+$endif
+```
+
+## Limitations
+
+- `shell-expand-line`, `alias-expand-line` and `spell-correct-word` do
+  nothing.
+- vi `/ ? n N` open the fuzzy search.
+- If the editor process dies, the shell falls back to plain readline.
+
+## License
+
+GPL-3.0-only
