@@ -3,6 +3,7 @@
 package complete
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -197,5 +198,19 @@ func TestHome(t *testing.T) {
 	}
 	if got := expandHome("~root/x"); got != filepath.Join(HomeOf("root"), "x")+"/" {
 		t.Errorf("expandHome(~root/x) = %q", got)
+	}
+}
+
+// BenchmarkSuggestBigDir is the path suggestion after every key in a
+// directory with a cached listing of 5000 files.
+func BenchmarkSuggestBigDir(b *testing.B) {
+	dir := b.TempDir()
+	for i := range 5000 {
+		os.WriteFile(filepath.Join(dir, fmt.Sprintf("file%04d.txt", i)), nil, 0o644)
+	}
+	cache := map[string][]os.DirEntry{}
+	line := []rune("cat file004")
+	for b.Loop() {
+		Suggest(line, dir, cache)
 	}
 }
