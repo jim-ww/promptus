@@ -42,6 +42,9 @@ func main() {
 	switch os.Args[1] {
 	case "-v", "--version", "version":
 		fmt.Println("promptus", versionString())
+	case "doctor": // the glue's promptus function runs it in the shell
+		fmt.Fprintln(os.Stderr, "promptus doctor: run it in a bash where promptus is started")
+		os.Exit(1)
 	case "init":
 		if len(os.Args) < 3 || os.Args[2] != "bash" {
 			usage()
@@ -718,7 +721,7 @@ func stateDir() string {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: promptus init bash | --version")
+	fmt.Fprintln(os.Stderr, "usage: promptus init bash | doctor | --version")
 	os.Exit(2)
 }
 

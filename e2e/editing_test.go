@@ -413,3 +413,13 @@ func TestProgcompAlias(t *testing.T) {
 	s.keys("Tab")
 	s.waitLast("$ m alpha")
 }
+
+func TestDoctor(t *testing.T) {
+	s := start(t, opts{})
+	s.typ("promptus doctor; echo status=$?")
+	s.keys("Enter")
+	s.waitFor("status=0\n$")
+	if sc := s.screen(); strings.Contains(sc, "FAIL") || !strings.Contains(sc, "ok    keys start the editor") {
+		t.Errorf("screen:\n%s", sc)
+	}
+}

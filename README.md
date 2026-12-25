@@ -86,6 +86,11 @@ $if promptus
 $endif
 ```
 
+## Troubleshooting
+
+`promptus doctor` checks the running shell: the editor process, the hooks
+and the key bindings.
+
 ## Limitations
 
 - `shell-expand-line`, `alias-expand-line` and `spell-correct-word` do

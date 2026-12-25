@@ -540,6 +540,43 @@ __promptus_bind_widgets() {
 	done
 }
 
+# promptus doctor: checks of the shell's state; other arguments go to the
+# binary
+promptus() {
+	if [[ ${1-} != doctor ]]; then
+		@EXE@ "$@"
+		return
+	fi
+	local bad=0 l
+	__promptus_check() { # ok message
+		if (($1)); then
+			printf 'ok    %s\n' "$2"
+		else
+			printf 'FAIL  %s\n' "$2"
+			bad=1
+		fi
+	}
+	printf '      %s, bash %s\n' "$(@EXE@ --version)" "$BASH_VERSION"
+	if [[ -z ${__promptus_pid-} ]]; then
+		echo 'FAIL  not started: needs an interactive bash 5.1 or later on a terminal'
+		return 1
+	fi
+	kill -0 "$__promptus_pid" 2>/dev/null && ((!__promptus_disabled))
+	__promptus_check $((!$?)) "editor running (pid $__promptus_pid)"
+	[[ ${PROMPT_COMMAND[*]: -1} == __promptus_precmd && ${PROMPT_COMMAND[0]} == "$__promptus_pre"* ]]
+	__promptus_check $((!$?)) "PROMPT_COMMAND hooks (restored at the next edit if not)"
+	[[ $PS0 == *__promptus_ps0* ]]
+	__promptus_check $((!$?)) "PS0 hook"
+	__promptus_capture l bind -s
+	[[ $l == *'"a": "\C-x\C-_q'* ]]
+	__promptus_check $((!$?)) "keys start the editor"
+	if ((BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] < 3)); then
+		echo 'note  bash before 5.3: a DEBUG trap is wrapped, trap -p shows the wrapper'
+	fi
+	[[ ${BASH_COMPLETION_VERSINFO-} ]] && echo 'note  bash-completion loaded' || echo 'note  bash-completion not loaded'
+	return "$bad"
+}
+
 __promptus_init() {
 	[[ $- == *i* && -t 0 && -t 1 ]] || return 0
 	((BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 1))) || return 0
