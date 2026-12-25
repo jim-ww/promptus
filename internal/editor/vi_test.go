@@ -69,24 +69,43 @@ func TestVi(t *testing.T) {
 		{"one two", 7, "<esc>0wYP", "one twotwo", 6},            // Y yanks to the end
 		{"abcdef", 6, "<esc>0lmb$d`b", "af", 1},                 // marks
 		{"echo hello world", 16, "<M-C-h>", "echo hello world", 14},
-		{"abc", 3, "<esc>X", "ac", 1},             // rubout
-		{"abc", 3, "<esc>0sx<esc>", "xbc", 0},     // subst
-		{"abc", 3, "<esc>Sx<esc>", "x", 0},        // subst the line
-		{"AB", 2, "<esc>0~", "aB", 1},             // change case to lower
-		{"ab", 2, "<esc>p", "ab", 1},              // nothing to put
-		{"a bc", 4, "<esc><C-w>", "a c", 2},       // unix-word-rubout
-		{"abc", 3, "<esc>dx", "abc", 2},           // operator without a motion
-		{"abc", 3, "<esc>d<esc>x", "ab", 1},       // Esc cancels the operator
-		{"ab", 2, "<esc>.", "ab", 1},              // nothing to redo
-		{"a b c d", 7, "<esc>0dw2.", "d", 0},      // redo a counted change
-		{"one two", 7, "<esc>0dfz", "one two", 0}, // failed motion
-		{"a.b", 3, "<esc>0dfz;x", ".b", 0},
+		{"abc", 3, "<esc>X", "ac", 1},                 // rubout
+		{"abc", 3, "<esc>0sx<esc>", "xbc", 0},         // subst
+		{"abc", 3, "<esc>Sx<esc>", "x", 0},            // subst the line
+		{"AB", 2, "<esc>0~", "aB", 1},                 // change case to lower
+		{"ab", 2, "<esc>p", "ab", 1},                  // nothing to put
+		{"a bc", 4, "<esc><C-w>", "a c", 2},           // unix-word-rubout
+		{"abc", 3, "<esc>dx", "abc", 2},               // operator without a motion
+		{"abc", 3, "<esc>d<esc>x", "ab", 1},           // Esc cancels the operator
+		{"ab", 2, "<esc>.", "ab", 1},                  // nothing to redo
+		{"a b c d", 7, "<esc>0dw2.", "d", 0},          // redo a counted change
+		{"one two", 7, "<esc>0dfz", "one two", 0},     // failed motion
+		{"a.b", 3, "<esc>0dfz;x", ".b", 0},            // ; without a search
 		{"one two", 7, "<esc>0cwX<esc>.", "X two", 0}, // cw on a one-letter word
 		{"a  b", 4, "<esc>0lcwX<esc>", "aX b", 1},     // cw on blanks changes one
 		{"ab cd", 5, "<esc>0lcwX<esc>", "aX cd", 1},   // from inside a word
 		{"one two", 7, "<esc>0wcwX<esc>", "one X", 4}, // at the end of the line
 		{"a b c", 5, "<esc>0c2wX<esc>", "X c", 0},     // with a count
-		{"a.b c", 5, "<esc>0cWX<esc>", "X c", 0},      // ; without a search
+		{"a.b c", 5, "<esc>0cWX<esc>", "X c", 0},
+		{"a.b.c", 5, "<esc>F.", "a.b.c", 3}, // find backward
+		{"a.b.c", 5, "<esc>T.", "a.b.c", 4}, // till backward
+		{"a.b.c", 5, "<esc>Fz", "a.b.c", 4}, // not found
+		{"a.b.c", 5, "<esc>0fz", "a.b.c", 0},
+		{"a.b.c", 5, "<esc>0t.", "a.b.c", 0},    // till: just before
+		{"a.b.c", 5, "<esc>F.,", "a.b.c", 3},    // , finds forward: none
+		{"a.b.c", 5, "<esc>0f.f.,", "a.b.c", 1}, // , goes back
+		{"a.b.c", 5, "<esc>dF.", "a.bc", 3},     // d find backward, exclusive
+		{"  ab", 4, "<esc>^", "  ab", 2},        // first non-blank
+		{"abc", 3, "<esc>0%", "abc", 0},         // no bracket
+		{"(ab", 3, "<esc>0%", "(ab", 0},         // unmatched
+		{"(a)", 3, "<esc>%", "(a)", 0},          // from a closing one
+		{"abc", 3, "<esc>`z", "abc", 2},         // unset mark
+		{"abc", 3, "<esc>0iX<esc>", "Xabc", 0},  // insert
+		{"ab", 2, "<esc>0ee", "ab", 1},          // e at the end
+		{"ab", 2, "<esc>0ww", "ab", 1},          // w at the end
+		{"  ab", 4, "<esc>bb", "  ab", 0},       // b to the start
+		{"ab", 2, "<esc>h<C-k>", "", 0},         // a regular function: kill-line
+		{"abc", 3, "<esc>0r<C-x>", "abc", 0},    // r and a key without a character
 	}
 	for _, tt := range tests {
 		e := &Editor{sh: Shell{Vi: true}, buf: []rune(tt.start), pos: tt.pos}
