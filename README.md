@@ -95,7 +95,6 @@ and the key bindings.
 
 - `shell-expand-line`, `alias-expand-line` and `spell-correct-word` do
   nothing.
-- vi `/ ? n N` open the fuzzy search.
 - If the editor process dies, the shell falls back to plain readline.
 
 ## License

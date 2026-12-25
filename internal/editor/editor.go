@@ -106,6 +106,11 @@ type Editor struct {
 	prevHistIdx int // histIdx before the current key
 	histScan    int // position in history of the last match; 0: no older ones, -1: none yet
 	histIdx     int
+
+	// non-incremental search (nsearch.go)
+	ns       *nsearch
+	nsString string // the last search string, kept between lines
+	nsPos    int    // history position of the last match; -1: the line being edited
 }
 
 type snapshot struct {
@@ -157,6 +162,7 @@ func (e *Editor) Edit(sh Shell, prompt, line string, point int, key string) (str
 	e.menu = nil
 	e.search = nil
 	e.histIdx = -1
+	e.ns, e.nsPos = nil, -1
 	e.vi = viState{}
 	e.undo = e.undo[:0]
 	e.inserted = false
@@ -615,7 +621,7 @@ func (e *Editor) replace(start, end int, s []rune) {
 // suggest updates the ghost text: shown only with the cursor at the end.
 func (e *Editor) suggest() {
 	e.ghost = ""
-	if !e.sh.Autosuggest || e.menu != nil || e.search != nil || e.pos != len(e.buf) || len(e.buf) == 0 {
+	if !e.sh.Autosuggest || e.menu != nil || e.search != nil || e.ns != nil || e.pos != len(e.buf) || len(e.buf) == 0 {
 		return
 	}
 	if s, ok := e.hist.Suggest(string(e.buf), e.sh.Cwd); ok {

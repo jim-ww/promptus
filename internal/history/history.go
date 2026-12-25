@@ -444,6 +444,28 @@ func (h *History) Newer(query string, from int) (cmd string, pos int, ok bool) {
 	return "", 0, false
 }
 
+// Find returns the entry nearest to position from (-1: after the newest)
+// that match accepts, towards the older entries or the newer ones, and its
+// position.
+func (h *History) Find(match func(string) bool, from int, older bool) (cmd string, pos int, ok bool) {
+	if from < 0 || from > len(h.entries) {
+		if !older {
+			return "", 0, false
+		}
+		from = len(h.entries)
+	}
+	step := 1
+	if older {
+		step = -1
+	}
+	for i := from + step; i >= 0 && i < len(h.entries); i += step {
+		if e := &h.entries[i]; e.Cmd != "" && match(e.Cmd) {
+			return e.Cmd, i, true
+		}
+	}
+	return "", 0, false
+}
+
 // At returns the entry at a position from Older or Newer.
 func (h *History) At(pos int) (string, bool) {
 	if pos < 0 || pos >= len(h.entries) || h.entries[pos].Cmd == "" {

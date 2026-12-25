@@ -277,15 +277,22 @@ func (e *Editor) viKey(k Key) result {
 			}
 		}
 	case "vi-search", "non-incremental-reverse-search-history", "non-incremental-forward-search-history":
-		e.vi.normal = false
-		e.startSearch()
-	case "vi-search-again":
-		d := 1
-		if k.Rune == 'N' {
-			d = -1
+		// vi_mode.c rl_vi_search: / older, ? newer
+		dir, pchar := -1, rune(0)
+		if name == "non-incremental-forward-search-history" || name == "vi-search" && k.Rune == '?' {
+			dir = 1
 		}
-		e.historyMove(d)
-		e.pos = 0
+		if k.Rune == '/' && dir < 0 || k.Rune == '?' && dir > 0 {
+			pchar = k.Rune
+		}
+		return e.startNSearch(dir, pchar)
+	case "vi-search-again":
+		// rl_vi_search_again: n older, N newer, as patterns
+		if k.Rune == 'N' {
+			e.nsSearch("", 1, true, false)
+		} else {
+			e.nsSearch("", -1, k.Rune == 'n', false)
+		}
 	case "vi-yank-arg":
 		e.viInsert(e.pos + 1)
 		e.insert(' ')

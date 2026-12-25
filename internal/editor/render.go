@@ -85,6 +85,14 @@ func (e *Editor) content(ghost string) *layout {
 		l.row--
 		l.wrap()
 	}
+	if e.ns != nil { // the search string after the prompt
+		for _, r := range append([]rune{e.ns.pchar}, e.ns.text...) {
+			l.put(r, stPlain)
+		}
+		l.cursorRow, l.cursorCol = l.row, l.col
+		l.setStyle(stPlain)
+		return l
+	}
 	st := e.hl.styles(e.buf)
 	for i, r := range e.buf {
 		if i == e.pos {

@@ -81,8 +81,10 @@ func addReadlineActions() {
 			e.insert(' ')
 			return resNone
 		},
-		"non-incremental-reverse-search-history": func(e *Editor) result { e.startSearch(); return resNone },
-		"non-incremental-forward-search-history": func(e *Editor) result { e.startSearch(); return resNone },
+		"non-incremental-reverse-search-history":       func(e *Editor) result { return e.startNSearch(-1, 0) },
+		"non-incremental-forward-search-history":       func(e *Editor) result { return e.startNSearch(1, 0) },
+		"non-incremental-reverse-search-history-again": func(e *Editor) result { e.nsSearch("", -1, false, false); return resNone },
+		"non-incremental-forward-search-history-again": func(e *Editor) result { e.nsSearch("", 1, false, false); return resNone },
 	} {
 		actions[name] = f
 	}
@@ -262,20 +264,7 @@ func (e *Editor) insertComment() result {
 func (e *Editor) quotedInsert() result {
 	n := max(e.count, 1)
 	e.pending = func(k Key) result {
-		var r rune
-		switch k.Name {
-		case "enter":
-			r = '\r'
-		case "tab":
-			r = '\t'
-		case "esc":
-			r = 0x1b
-		case "backspace":
-			r = rune(k.raw)
-		default:
-			r = keyRune(k)
-		}
-		if r != 0 {
+		if r := quotedRune(k); r != 0 {
 			for range n {
 				e.insert(r)
 			}
@@ -283,6 +272,21 @@ func (e *Editor) quotedInsert() result {
 		return resNone
 	}
 	return resNone
+}
+
+// quotedRune is the character a key inserts with quoted-insert.
+func quotedRune(k Key) rune {
+	switch k.Name {
+	case "enter":
+		return '\r'
+	case "tab":
+		return '\t'
+	case "esc":
+		return 0x1b
+	case "backspace":
+		return rune(k.raw)
+	}
+	return keyRune(k)
 }
 
 func (e *Editor) revertLine() result {

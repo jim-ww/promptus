@@ -423,3 +423,22 @@ func TestDoctor(t *testing.T) {
 		t.Errorf("screen:\n%s", sc)
 	}
 }
+
+func TestViSearch(t *testing.T) {
+	s := start(t, opts{before: "set -o vi", history: "echo one\necho two\n"})
+	s.keys("Escape")
+	s.typ("/echo")
+	s.waitLast("$ /echo")
+	if x, _ := s.cursor(); x != 7 {
+		t.Errorf("cursor at %d in the search string, want 7", x)
+	}
+	s.keys("Enter")
+	s.waitLast("$ echo two")
+	if x, _ := s.cursor(); x != 2 {
+		t.Errorf("cursor at %d after the search, want 2", x)
+	}
+	s.typ("n")
+	s.waitLast("$ echo one")
+	s.keys("Enter")
+	s.waitFor("\none\n$")
+}
