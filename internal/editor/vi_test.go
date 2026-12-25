@@ -69,6 +69,18 @@ func TestVi(t *testing.T) {
 		{"one two", 7, "<esc>0wYP", "one twotwo", 6},            // Y yanks to the end
 		{"abcdef", 6, "<esc>0lmb$d`b", "af", 1},                 // marks
 		{"echo hello world", 16, "<M-C-h>", "echo hello world", 14},
+		{"abc", 3, "<esc>X", "ac", 1},             // rubout
+		{"abc", 3, "<esc>0sx<esc>", "xbc", 0},     // subst
+		{"abc", 3, "<esc>Sx<esc>", "x", 0},        // subst the line
+		{"AB", 2, "<esc>0~", "aB", 1},             // change case to lower
+		{"ab", 2, "<esc>p", "ab", 1},              // nothing to put
+		{"a bc", 4, "<esc><C-w>", "a c", 2},       // unix-word-rubout
+		{"abc", 3, "<esc>dx", "abc", 2},           // operator without a motion
+		{"abc", 3, "<esc>d<esc>x", "ab", 1},       // Esc cancels the operator
+		{"ab", 2, "<esc>.", "ab", 1},              // nothing to redo
+		{"a b c d", 7, "<esc>0dw2.", "d", 0},      // redo a counted change
+		{"one two", 7, "<esc>0dfz", "one two", 0}, // failed motion
+		{"a.b", 3, "<esc>0dfz;x", ".b", 0},        // ; without a search
 	}
 	for _, tt := range tests {
 		e := &Editor{sh: Shell{Vi: true}, buf: []rune(tt.start), pos: tt.pos}
@@ -89,5 +101,35 @@ func TestEmacsKillYankUndo(t *testing.T) {
 	}
 	if got := string(e.buf); got != "echo hello world" {
 		t.Errorf("got %q", got)
+	}
+}
+
+func TestViHistory(t *testing.T) {
+	tests := []struct {
+		name, line string
+		keys       string
+		want       string
+		pos        int
+	}{
+		{"k", "", "<esc>k", "cat a b", 0},
+		{"2k", "", "<esc>2k", "echo first", 0},
+		{"kkj", "", "<esc>kkj", "cat a b", 0},
+		{"count G", "x", "<esc>3G", "hist !3", 0},
+		{"yank-arg", "echo", "<esc>_", "echo b", 6},
+		{"yank-arg count", "echo", "<esc>2_", "echo a", 6},
+		{"search", "", "<esc>/first<enter>", "echo first", 0},
+		{"search again", "", "<esc>/c<enter>n", "echo first", 0},
+		{"search again newer", "", "<esc>/c<enter>nN", "cat a b", 0},
+	}
+	for _, tt := range tests {
+		e := rlEditor(t, tt.line, "echo first", "cat a b")
+		e.sh.Vi, e.sh.Bindings, e.nsPos = true, nil, -1
+		e.sh.HistExpand = func(s string) (string, bool) { return "hist " + s, true }
+		for _, k := range keys(tt.keys) {
+			e.handle(k)
+		}
+		if string(e.buf) != tt.want || e.pos != tt.pos {
+			t.Errorf("%s: %q + %s: got %q pos %d, want %q pos %d", tt.name, tt.line, tt.keys, string(e.buf), e.pos, tt.want, tt.pos)
+		}
 	}
 }

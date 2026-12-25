@@ -3,6 +3,7 @@
 package editor
 
 import (
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -28,7 +29,9 @@ func rlEditor(t *testing.T, line string, hist ...string) *Editor {
 		"C-x e": "call-last-kbd-macro", "M-<": "beginning-of-history", "M->": "end-of-history",
 		"C-f": "forward-char", "C-b": "backward-char", "M-b": "backward-word", "C-d": "delete-char",
 		"M-C-f": "shell-forward-word", "M-C-b": "shell-backward-word", "C-o": "operate-and-get-next",
-		"up": "previous-history",
+		"up":  "previous-history",
+		"M-u": "upcase-word", "M-l": "downcase-word", "M-c": "capitalize-word",
+		"C-x C-k": "kill-region", "C-x C-c": "copy-region-as-kill",
 	}
 	for _, d := range "0123456789-" {
 		e.sh.Bindings["M-"+string(d)] = "digit-argument"
@@ -71,6 +74,12 @@ func TestReadlineFunctions(t *testing.T) {
 		{"kbd macro", "", nil, "<C-x>(ab<C-x>)<C-x>e", "abab", -1},
 		{"beginning and end of history", "now", []string{"first", "second"}, "<M-<>", "first", -1},
 		{"shell words", `a "b c" d`, nil, "<M-C-b><M-C-b>", `a "b c" d`, 2},
+		{"delete-char", "abc", nil, "<C-a><C-d>", "bc", 0},
+		{"upcase-word", "one two", nil, "<C-a><M-u>", "ONE two", 3},
+		{"downcase-word", "ONE TWO", nil, "<C-a><M-f><M-l>", "ONE two", 7},
+		{"capitalize-word", "one tWO", nil, "<C-a><M-c><M-c>", "One Two", 7},
+		{"kill-region", "abcd", nil, "<C-a><C-f><C-@><C-f><C-f><C-x><C-k>", "ad", 1},
+		{"copy-region-as-kill", "ab", nil, "<C-a><C-@><C-f><C-x><C-c><C-e><C-y>", "aba", -1},
 	}
 	for _, tt := range tests {
 		e := rlEditor(t, tt.line, tt.hist...)
@@ -114,5 +123,45 @@ func TestHistWords(t *testing.T) {
 	want := []string{"ls", "-la", `"a b"`, "|", "grep", "x", ">", "out", "2", ">&", "1", ";", "echo", "$", "(", "a", "b", ")"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got  %q\nwant %q", got, want)
+	}
+}
+
+func TestCompletionFunctions(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"fa", "fb"} {
+		if err := os.WriteFile(filepath.Join(dir, f), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tests := []struct {
+		fn, line string
+		want     string
+	}{
+		{"insert-completions", "cat f", "cat fa fb "},
+		{"complete-into-braces", "cat f", "cat f{a,b}"},
+		{"glob-expand-word", "cat f*", "cat fa fb "},
+		{"dynamic-complete-history", "x hel", "x hello "},
+	}
+	for _, tt := range tests {
+		e := rlEditor(t, tt.line, "echo hello")
+		e.sh.Cwd = dir
+		e.sh.Compgen = func(action, word string) []string {
+			if action != "-G" {
+				return nil
+			}
+			m, _ := filepath.Glob(filepath.Join(dir, word))
+			for i := range m {
+				m[i] = filepath.Base(m[i])
+			}
+			return m
+		}
+		e.sh.Bindings["C-x x"] = tt.fn
+		e.addPrefixes("C-x x")
+		for _, k := range keys("<C-x>x") {
+			e.handle(k)
+		}
+		if got := string(e.buf); got != tt.want {
+			t.Errorf("%s: %q: got %q, want %q", tt.fn, tt.line, got, tt.want)
+		}
 	}
 }
