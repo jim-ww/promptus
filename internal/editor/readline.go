@@ -567,20 +567,20 @@ func (e *Editor) applyCompletions(start int, cands []complete.Candidate) {
 	e.listCompletions(start, cands)
 }
 
-func (e *Editor) insertCompletions() {
-	start, cands := e.completions()
-	e.insertAll(start, cands, " ")
-}
+func (e *Editor) insertCompletions() { e.insertAll(e.completions()) }
 
-// insertAll replaces the word with all candidates, without the trailing
-// characters in cut.
-func (e *Editor) insertAll(start int, cands []complete.Candidate, cut string) {
+// insertAll replaces the word with all candidates, without the space or
+// slash completion adds (complete.c insert_all_matches).
+func (e *Editor) insertAll(start int, cands []complete.Candidate) {
 	if len(cands) == 0 {
 		return
 	}
 	parts := make([]string, len(cands))
 	for i, c := range cands {
-		parts[i] = strings.TrimRight(c.Insert, cut)
+		parts[i] = strings.TrimSuffix(c.Insert, " ")
+		if c.Dir {
+			parts[i] = strings.TrimSuffix(parts[i], "/")
+		}
 	}
 	e.replace(start, e.pos, []rune(strings.Join(parts, " ")+" "))
 }
@@ -637,7 +637,7 @@ func (e *Editor) completeHistoryWords() {
 // globExpandWord replaces the word with the files its pattern matches.
 func (e *Editor) globExpandWord() {
 	start, cands := complete.Forced(e.buf, e.pos, e.source(), "glob-expand")
-	e.insertAll(start, cands, " /")
+	e.insertAll(start, cands)
 }
 
 // historyExpand performs history expansion on the line (bash: history -p).

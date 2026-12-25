@@ -147,6 +147,8 @@ func TestBoundFunctions(t *testing.T) {
 		menu     bool // the menu is open
 	}{
 		{"insert-completions", "cat fa", -1, "", "cat fa ", -1, false},
+		{"insert-completions", "cat f", -1, "", "cat fa fb fdir ", -1, false},
+		{"glob-expand-word", "cat f*", -1, "", "cat fa fb fdir ", -1, false},
 		{"complete-into-braces", "cat fa", -1, "", "cat fa ", -1, false},
 		{"complete-into-braces", "cat fd", -1, "", "cat fdir/", -1, false},
 		{"complete-into-braces", "cat x", -1, "", "cat x", -1, false},
