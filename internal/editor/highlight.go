@@ -100,6 +100,7 @@ type highlighter struct {
 	paths     map[string]bool // cache of path existence for this edit
 	redirs    map[string]int  // cache of redirTarget
 	continued bool            // a continuation line: earlier lines are not known
+	cdpath    string          // $CDPATH
 }
 
 func (h *highlighter) pathExists(w string) bool {
@@ -124,6 +125,38 @@ func (h *highlighter) resolve(w string) string {
 		p = filepath.Join(h.cwd, p)
 	}
 	return p
+}
+
+// cdDir reports whether cd can change to the directory w names: absolute,
+// or in a $CDPATH entry (unless it starts with . or ..), or relative to
+// cwd (builtins/cd.def). ok is false for words with expansions.
+func (h *highlighter) cdDir(w string) (dir, ok bool) {
+	if strings.ContainsAny(w, "$`*?[{") || strings.HasPrefix(w, "~") && w != "~" && !strings.HasPrefix(w, "~/") {
+		return false, false
+	}
+	isDir := func(p string) bool {
+		st, err := os.Stat(p)
+		return err == nil && st.IsDir()
+	}
+	p := unescape(w)
+	if p == "~" {
+		home, _ := os.UserHomeDir()
+		return isDir(home), true
+	}
+	if h.cdpath != "" && !filepath.IsAbs(p) && !strings.HasPrefix(p, "~/") && p != "." && p != ".." &&
+		!strings.HasPrefix(p, "./") && !strings.HasPrefix(p, "../") {
+		for _, d := range filepath.SplitList(h.cdpath) {
+			if d == "" {
+				d = h.cwd
+			} else if !filepath.IsAbs(d) {
+				d = filepath.Join(h.cwd, d)
+			}
+			if isDir(filepath.Join(d, p)) {
+				return true, true
+			}
+		}
+	}
+	return isDir(h.resolve(w)), true
 }
 
 const (

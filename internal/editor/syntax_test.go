@@ -17,7 +17,8 @@ var styleCodes = map[style]byte{
 func TestSyntaxStyles(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "file"), nil, 0o600)
-	known := map[string]bool{"echo": true, "ls": true, "cat": true, "grep": true, "true": true, "sudo": true}
+	os.Mkdir(filepath.Join(dir, "sub"), 0o700)
+	known := map[string]bool{"cd": true, "echo": true, "ls": true, "cat": true, "grep": true, "true": true, "sudo": true}
 	h := &highlighter{isCommand: func(s string) bool { return known[s] }, cwd: dir, paths: map[string]bool{}}
 	tests := []struct{ in, want string }{
 		{"echo hi", "cccc..."},
@@ -56,8 +57,16 @@ func TestSyntaxStyles(t *testing.T) {
 		{"echo >/", "cccc.oe"},             // a directory
 		{"echo >$f", "cccc.ovv"},           // not checked
 		{"cat <<<nofile", "ccc.ooo......"}, // a string
-		{"echo a)", "cccc..e"},             // nothing open
-		{"(echo a)", "occcc..o"},           // a subshell
+		{"cd sub", "cc.ppp"},
+		{"cd file", "cc.eeee"}, // not a directory
+		{"cd nope", "cc.eeee"},
+		{"cd -P sub", "cc.--.ppp"},
+		{"cd -", "cc.-"},
+		{"cd $x", "cc.vv"},
+		{"cd sub; cd x", "cc.pppo.cc.e"},
+		{"echo nope", "cccc....."},
+		{"echo a)", "cccc..e"},   // nothing open
+		{"(echo a)", "occcc..o"}, // a subshell
 		{"echo $(ls)", "cccc.oocco"},
 		{"case x in a) ls;; esac", "cccc...cc..o.ccoo.cccc"},
 	}
@@ -104,5 +113,17 @@ func TestSyntaxContinued(t *testing.T) {
 	h := &highlighter{isCommand: func(string) bool { return true }, paths: map[string]bool{}, continued: true}
 	if st := h.styles([]rune("echo a)")); st[6] != stOperator {
 		t.Errorf("a ) on a continuation line: %v", st[6])
+	}
+}
+
+func TestSyntaxCDPath(t *testing.T) {
+	dir, other := t.TempDir(), t.TempDir()
+	os.Mkdir(filepath.Join(other, "proj"), 0o700)
+	h := &highlighter{isCommand: func(string) bool { return true }, cwd: dir, paths: map[string]bool{}, cdpath: ":" + other}
+	if st := h.styles([]rune("cd proj")); st[3] == stError {
+		t.Error("a directory in CDPATH")
+	}
+	if st := h.styles([]rune("cd ./proj")); st[3] != stError {
+		t.Error("./ does not use CDPATH")
 	}
 }

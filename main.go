@@ -196,6 +196,7 @@ func (s *session) edit(m proto.Msg) error {
 	}
 	sh := editor.Shell{
 		Cwd:       s.cwd,
+		CDPath:    s.config["CDPATH"],
 		IsCommand: s.isCommand,
 		Commands:  s.cmds.all,
 		Vars:      s.loadVars,

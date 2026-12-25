@@ -16,6 +16,8 @@ type parser struct {
 	i        int
 	heredocs []heredoc // bodies start after the next newline
 	cases    []bool    // open case commands: true while reading patterns
+	cmd      string    // the current simple command's name
+	cdArg    bool      // cd's directory argument seen
 }
 
 type heredoc struct {
@@ -152,6 +154,7 @@ func (p *parser) command(stop rune) {
 		return
 	}
 	named := false
+	p.cmd, p.cdArg = "", false
 	for {
 		p.blanks()
 		if p.done(stop) {
@@ -205,6 +208,7 @@ func (p *parser) command(stop rune) {
 			}
 		}
 		p.commandName(start)
+		p.cmd = unescape(w)
 	}
 }
 
@@ -627,6 +631,17 @@ func (p *parser) commandName(start int) {
 }
 
 func (p *parser) argument(start int, w string) {
+	if p.cmd == "cd" && !p.cdArg && (!strings.HasPrefix(w, "-") || w == "-") {
+		p.cdArg = true
+		if dir, ok := p.h.cdDir(w); ok && !dir && w != "-" {
+			for k := start; k < p.i; k++ {
+				if p.st[k] == stPlain {
+					p.st[k] = stError
+				}
+			}
+			return
+		}
+	}
 	switch {
 	case strings.HasPrefix(w, "-"):
 		fill(p.st, start, p.i, stOption)

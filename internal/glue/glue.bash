@@ -17,6 +17,7 @@ __promptus_send_edit() { # status key
 		cfg+=$v=${!v}$'\n'
 	done
 	[[ ${NO_COLOR-} ]] && cfg+=NO_COLOR=1$'\n'
+	[[ ${CDPATH-} ]] && cfg+=CDPATH=$CDPATH$'\n'
 	[[ -o vi ]] && mode=vi
 	__promptus_compgen cmds -b -k -a -A function
 	shopt -q autocd && autocd=1
