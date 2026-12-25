@@ -611,6 +611,7 @@ type commandSet struct {
 	shell   map[string]bool
 	path    string
 	inPath  map[string]bool
+	dirs    []os.FileInfo // PATH directories when read; nil entries for missing ones
 	autocd  bool
 	sorted  []string
 	changed bool
@@ -625,14 +626,21 @@ func (c *commandSet) setShell(names []string, args []string) {
 	c.changed = true
 }
 
-// setPath rescans PATH when it changed.
+// setPath rescans PATH when it or one of its directories changed: a new
+// modification time, or another directory behind a symlink (a NixOS
+// profile switch, where store directories all have the same mtime).
 func (c *commandSet) setPath(path string) {
-	if path == c.path && c.inPath != nil {
+	list := filepath.SplitList(path)
+	dirs := make([]os.FileInfo, len(list))
+	for i, dir := range list {
+		dirs[i], _ = os.Stat(dir)
+	}
+	if path == c.path && c.inPath != nil && sameDirs(dirs, c.dirs) {
 		return
 	}
-	c.path = path
+	c.path, c.dirs = path, dirs
 	c.inPath = map[string]bool{}
-	for _, dir := range filepath.SplitList(path) {
+	for _, dir := range list {
 		ents, err := os.ReadDir(dir)
 		if err != nil {
 			continue
@@ -644,6 +652,18 @@ func (c *commandSet) setPath(path string) {
 		}
 	}
 	c.changed = true
+}
+
+func sameDirs(a, b []os.FileInfo) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if (a[i] == nil) != (b[i] == nil) || a[i] != nil && (!os.SameFile(a[i], b[i]) || !a[i].ModTime().Equal(b[i].ModTime())) {
+			return false
+		}
+	}
+	return true
 }
 
 func (c *commandSet) has(name string) bool { return c.shell[name] || c.inPath[name] }

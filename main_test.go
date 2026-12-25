@@ -3,9 +3,12 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseWidgets(t *testing.T) {
@@ -38,4 +41,36 @@ func FuzzParseWidgets(f *testing.F) {
 			}
 		}
 	})
+}
+
+func TestCommandSetNewProgram(t *testing.T) {
+	dir := t.TempDir()
+	var c commandSet
+	c.setPath(dir)
+	if c.has("newprog") {
+		t.Fatal("before")
+	}
+	os.WriteFile(filepath.Join(dir, "newprog"), nil, 0o755)
+	os.Chtimes(dir, time.Now().Add(time.Second), time.Now().Add(time.Second))
+	c.setPath(dir)
+	if !c.has("newprog") {
+		t.Error("a program added to a PATH directory")
+	}
+	// a symlinked directory switched to another one with the same mtime
+	a, b := filepath.Join(t.TempDir(), "a"), filepath.Join(t.TempDir(), "b")
+	os.Mkdir(a, 0o755)
+	os.Mkdir(b, 0o755)
+	os.WriteFile(filepath.Join(b, "inb"), nil, 0o755)
+	old := time.Unix(1, 0)
+	os.Chtimes(a, old, old)
+	os.Chtimes(b, old, old)
+	link := filepath.Join(t.TempDir(), "bin")
+	os.Symlink(a, link)
+	c.setPath(link)
+	os.Remove(link)
+	os.Symlink(b, link)
+	c.setPath(link)
+	if !c.has("inb") {
+		t.Error("a PATH symlink switched to another directory")
+	}
 }
