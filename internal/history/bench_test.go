@@ -40,12 +40,15 @@ func BenchmarkLoad100k(b *testing.B) {
 func BenchmarkSuggest100k(b *testing.B) {
 	h := New(benchStore(b, 100000))
 	h.Refresh()
-	for _, q := range []string{"g", "git st", "nomatch", "ls -la docs", "make 9"} {
-		b.Run(q, func(b *testing.B) {
-			for i := 0; i < b.N; i++ {
-				h.cache.valid = false
-				h.Suggest(q, "/elsewhere")
-			}
-		})
+	for _, prev := range []string{"", "never run"} { // a previous command that no entry follows: the longest scan
+		h.sessionLast = prev
+		for _, q := range []string{"g", "git st", "nomatch", "ls -la docs", "make 9"} {
+			b.Run(fmt.Sprintf("%s/prev=%v", q, prev != ""), func(b *testing.B) {
+				for i := 0; i < b.N; i++ {
+					h.cache.valid = false
+					h.Suggest(q, "/home/u/p3")
+				}
+			})
+		}
 	}
 }

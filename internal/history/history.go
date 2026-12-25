@@ -25,6 +25,7 @@ type Entry struct {
 	Cwd    string
 	Time   int64
 	Status int
+	Prev   string // the command run before (not stored: the previous entry)
 }
 
 type History struct {
@@ -35,15 +36,19 @@ type History struct {
 	sorted  []string          // distinct commands, sorted, for prefix lookups
 	cwds    map[string]string // interned directories
 	byCwd   map[string][]int  // positions in entries by directory, oldest first
+	byPrev  map[string][]int  // positions in entries by previous command, oldest first; built by Prepare
 
 	storeLines int // entries in the store file
+
+	lastAdded   string // for Prev of entries read from files
+	sessionLast string // the session's last command (Add)
 
 	cache suggestion // last Suggest result
 }
 
 type suggestion struct {
-	prefix, cwd, result string
-	valid               bool
+	prefix, cwd, prev, result string
+	valid                     bool
 }
 
 func New(path string) *History {
@@ -210,6 +215,9 @@ func (h *History) Append(e Entry) error {
 		e.Time = time.Now().Unix()
 	}
 	h.Refresh()
+	if i, ok := h.index[e.Cmd]; ok && e.Prev == "" {
+		e.Prev = h.entries[i].Prev // from Add
+	}
 	h.add(e)
 	if err := os.MkdirAll(filepath.Dir(h.path), 0o700); err != nil {
 		return err
@@ -228,12 +236,20 @@ func (h *History) Append(e Entry) error {
 	return nil
 }
 
-// Add records an entry in memory only.
-func (h *History) Add(e Entry) { h.add(e) }
+// Add records an entry of this session in memory only. It follows the
+// session's previous command.
+func (h *History) Add(e Entry) {
+	e.Prev = h.sessionLast
+	h.sessionLast = e.Cmd
+	h.add(e)
+}
 
 // Remove forgets a command in memory.
 func (h *History) Remove(cmd string) {
 	if i, ok := h.index[cmd]; ok {
+		if cmd == h.sessionLast {
+			h.sessionLast = h.entries[i].Prev
+		}
 		h.entries[i].Cmd = ""
 		delete(h.index, cmd)
 		if h.sorted != nil {
@@ -247,6 +263,10 @@ func (h *History) Remove(cmd string) {
 // add keeps only the newest occurrence of a command.
 func (h *History) add(e Entry) {
 	h.cache.valid = false
+	if e.Prev == "" {
+		e.Prev = h.lastAdded
+	}
+	h.lastAdded = e.Cmd
 	if i, ok := h.index[e.Cmd]; ok {
 		h.entries[i].Cmd = "" // tombstone
 	} else if h.sorted != nil {
@@ -259,6 +279,9 @@ func (h *History) add(e Entry) {
 	if e.Cwd != "" {
 		h.byCwd[e.Cwd] = append(h.byCwd[e.Cwd], len(h.entries))
 	}
+	if e.Prev != "" && h.byPrev != nil {
+		h.byPrev[e.Prev] = append(h.byPrev[e.Prev], len(h.entries))
+	}
 	h.entries = append(h.entries, e)
 	if len(h.entries) > 2*len(h.index)+1024 {
 		h.compact()
@@ -268,11 +291,17 @@ func (h *History) add(e Entry) {
 func (h *History) compact() {
 	out := h.entries[:0]
 	clear(h.byCwd)
+	if h.byPrev != nil {
+		clear(h.byPrev)
+	}
 	for _, e := range h.entries {
 		if e.Cmd != "" {
 			h.index[e.Cmd] = len(out)
 			if e.Cwd != "" {
 				h.byCwd[e.Cwd] = append(h.byCwd[e.Cwd], len(out))
+			}
+			if e.Prev != "" && h.byPrev != nil {
+				h.byPrev[e.Prev] = append(h.byPrev[e.Prev], len(out))
 			}
 			out = append(out, e)
 		}
@@ -280,10 +309,17 @@ func (h *History) compact() {
 	h.entries = out
 }
 
-// Prepare builds the prefix index; done by the first Suggest otherwise.
+// Prepare builds the prefix and previous command indexes; done by the
+// first Suggest otherwise.
 func (h *History) Prepare() {
 	if h.sorted != nil {
 		return
+	}
+	h.byPrev = make(map[string][]int, len(h.index))
+	for i, e := range h.entries {
+		if e.Cmd != "" && e.Prev != "" {
+			h.byPrev[e.Prev] = append(h.byPrev[e.Prev], i)
+		}
 	}
 	h.sorted = make([]string, 0, len(h.index))
 	for c := range h.index {
@@ -292,64 +328,87 @@ func (h *History) Prepare() {
 	sort.Strings(h.sorted)
 }
 
-// Suggest returns the best history entry starting with prefix: the newest one
-// run in cwd, else the newest anywhere. Entries that failed with "command not
-// found" or refer to paths that no longer exist are skipped.
+// Suggest returns the best history entry starting with prefix, newest
+// first within each rank: run in cwd after the session's previous command,
+// run in cwd, run after the previous command, any. Entries that failed with
+// "command not found" or refer to paths that no longer exist are skipped.
 func (h *History) Suggest(prefix, cwd string) (string, bool) {
 	if prefix == "" {
 		return "", false
 	}
 	// a longer prefix that the previous result still matches has the same
-	// result: it is the newest among fewer candidates
+	// result: it is the best among fewer candidates
 	c := &h.cache
-	if c.valid && c.cwd == cwd && strings.HasPrefix(prefix, c.prefix) &&
+	if c.valid && c.cwd == cwd && c.prev == h.sessionLast && strings.HasPrefix(prefix, c.prefix) &&
 		(c.result == "" || strings.HasPrefix(c.result, prefix) && len(c.result) > len(prefix)) {
 		return c.result, c.result != ""
 	}
 	r := h.suggest(prefix, cwd)
-	*c = suggestion{prefix, cwd, r, true}
+	*c = suggestion{prefix, cwd, h.sessionLast, r, true}
 	return r, r != ""
 }
 
 func (h *History) suggest(prefix, cwd string) string {
 	h.Prepare()
+	prev := h.sessionLast
+	after := func(e *Entry) bool { return prev != "" && e.Prev == prev }
+	// cheap checks first; paths are checked for entries that would win
+	matches := func(e *Entry) bool {
+		return e.Cmd != "" && len(e.Cmd) > len(prefix) && strings.HasPrefix(e.Cmd, prefix) && e.Status != 127
+	}
 	lo := sort.SearchStrings(h.sorted, prefix)
 	if lo < len(h.sorted) && h.sorted[lo] == prefix {
 		lo++
 	}
 	hi := lo + sort.Search(len(h.sorted)-lo, func(i int) bool { return !strings.HasPrefix(h.sorted[lo+i], prefix) })
-	usable := func(e *Entry) bool {
-		return e.Cmd != "" && len(e.Cmd) > len(prefix) && strings.HasPrefix(e.Cmd, prefix) &&
-			e.Status != 127 && pathsExist(e.Cmd, cwd)
-	}
-	var any string
 	if hi-lo <= 512 {
-		// few candidates: check them newest first
+		// few candidates: rank them all, newest first
 		pos := make([]int, 0, hi-lo)
 		for _, cmd := range h.sorted[lo:hi] {
 			pos = append(pos, h.index[cmd])
 		}
 		sort.Sort(sort.Reverse(sort.IntSlice(pos)))
+		best, bestRank := "", -1
 		for _, i := range pos {
 			e := &h.entries[i]
-			if e.Status == 127 || !pathsExist(e.Cmd, cwd) {
+			r := 0
+			if e.Cwd == cwd {
+				r += 2
+			}
+			if after(e) {
+				r++
+			}
+			if r <= bestRank || e.Status == 127 || !pathsExist(e.Cmd, cwd) {
 				continue
 			}
-			if e.Cwd == cwd {
-				return e.Cmd
-			}
-			if any == "" {
-				any = e.Cmd
+			if best, bestRank = e.Cmd, r; r == 3 {
+				break
 			}
 		}
-		return any
+		return best
 	}
-	// many: one is found soon scanning from the newest
+	// many: the newest of each rank, from the indexes
+	usable := func(e *Entry) bool { return matches(e) && pathsExist(e.Cmd, cwd) }
+	var afterAny string
+	if prev != "" {
+		in := h.byPrev[prev]
+		for j := len(in) - 1; j >= 0; j-- {
+			if e := &h.entries[in[j]]; (e.Cwd == cwd || afterAny == "") && usable(e) {
+				if e.Cwd == cwd {
+					return e.Cmd
+				}
+				afterAny = e.Cmd
+			}
+		}
+	}
 	in := h.byCwd[cwd]
 	for j := len(in) - 1; j >= 0; j-- {
 		if e := &h.entries[in[j]]; usable(e) {
 			return e.Cmd
 		}
+	}
+	if afterAny != "" {
+		return afterAny
 	}
 	for i := len(h.entries) - 1; i >= 0; i-- {
 		if e := &h.entries[i]; usable(e) {

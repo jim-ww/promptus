@@ -139,3 +139,32 @@ func TestCompact(t *testing.T) {
 		t.Errorf("append after compaction not seen: %q", got)
 	}
 }
+
+func TestSuggestAfterPrevious(t *testing.T) {
+	for _, filler := range []int{0, 1000} { // ranked candidates, then the scan
+		h := New(filepath.Join(t.TempDir(), "history"))
+		add := func(cmd, cwd string) { h.Append(Entry{Cmd: cmd, Cwd: cwd, Status: 0}) }
+		add("git add .", "/p")
+		add("git commit -m wip", "/p")
+		add("git add .", "/q")  // newest git add: followed by commit before
+		add("git status", "/q") // newer than commit, but after another command
+		add("git commit --amend", "/q")
+		for i := range filler {
+			add(fmt.Sprintf("git c%d", i), "/r")
+		}
+		// a new session: no previous command, newest in cwd
+		if got, _ := h.Suggest("g", "/p"); got != "git commit -m wip" {
+			t.Errorf("filler %d: no previous: %q", filler, got)
+		}
+		h.Add(Entry{Cmd: "git add .", Cwd: "/q"})
+		for _, tt := range []struct{ prefix, cwd, want string }{
+			{"git ", "/q", "git status"},          // in cwd after "git add .", then newest in cwd
+			{"git c", "/q", "git commit --amend"}, // newest in cwd
+			{"git c", "/s", "git commit -m wip"},  // after "git add ." beats newer
+		} {
+			if got, _ := h.Suggest(tt.prefix, tt.cwd); got != tt.want {
+				t.Errorf("filler %d: Suggest(%q, %s) = %q, want %q", filler, tt.prefix, tt.cwd, got, tt.want)
+			}
+		}
+	}
+}

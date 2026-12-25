@@ -39,8 +39,9 @@ are picked up at the next prompt.
 
 ## Usage
 
-- **Suggestions**: as you type, a matching history entry appears in grey.
-  Right arrow or End accepts it; Alt-f accepts one word.
+- **Suggestions**: as you type, a matching history entry appears in grey,
+  preferring commands run in the current directory and after the command
+  you just ran. Right arrow or End accepts it; Alt-f accepts one word.
 - **Tab**: completes, or opens a menu when there are several matches.
   Files are listed for any command.
 - **Up/Down**: search history for entries containing what you typed.
