@@ -180,3 +180,51 @@ func TestSuggestAfterPrevious(t *testing.T) {
 		}
 	}
 }
+
+// TestSuggestMany covers the ranking with more candidates than are ranked
+// one by one.
+func TestSuggestMany(t *testing.T) {
+	dir := t.TempDir()
+	h := New(filepath.Join(t.TempDir(), "history"))
+	h.Append(Entry{Cmd: "cmd here", Cwd: dir})
+	h.Append(Entry{Cmd: "make", Cwd: "/else"})
+	h.Append(Entry{Cmd: "cmd after make", Cwd: "/else"})
+	for i := range 600 {
+		h.Append(Entry{Cmd: fmt.Sprintf("cmd %d", i), Cwd: "/else"})
+	}
+	if got, _ := h.Suggest("cmd", dir); got != "cmd here" {
+		t.Errorf("in cwd: got %q", got)
+	}
+	if got, _ := h.Suggest("cmd", "/nowhere"); got != "cmd 599" {
+		t.Errorf("newest: got %q", got)
+	}
+	h.Add(Entry{Cmd: "make", Cwd: "/else"}) // this session's previous command
+	if got, _ := h.Suggest("cmd", "/nowhere"); got != "cmd after make" {
+		t.Errorf("after the previous command: got %q", got)
+	}
+	h.Append(Entry{Cmd: "cmd after make", Cwd: dir})
+	h.Add(Entry{Cmd: "make", Cwd: dir})
+	if got, _ := h.Suggest("cmd", dir); got != "cmd after make" {
+		t.Errorf("after the previous command, in cwd: got %q", got)
+	}
+}
+
+func TestCompactMissingFile(t *testing.T) {
+	h := New(filepath.Join(t.TempDir(), "history"))
+	if err := h.Compact(); err == nil {
+		t.Error("no error")
+	}
+}
+
+func TestAt(t *testing.T) {
+	h := New(filepath.Join(t.TempDir(), "history"))
+	h.Add(Entry{Cmd: "a"})
+	if cmd, ok := h.At(0); cmd != "a" || !ok {
+		t.Errorf("got %q %v", cmd, ok)
+	}
+	for _, p := range []int{-1, 1} {
+		if _, ok := h.At(p); ok {
+			t.Errorf("At(%d) found an entry", p)
+		}
+	}
+}
