@@ -10,27 +10,29 @@ type action func(e *Editor) result
 // actions by readline function name, plus promptus' own.
 var actions map[string]action
 
+// do adapts a function that never ends the edit.
+func do(f func(*Editor)) action { return func(e *Editor) result { f(e); return resNone } }
+
 func init() {
 	defer addReadlineActions()
 	actions = map[string]action{
 		"accept-line":       func(e *Editor) result { return resAccept },
 		"abort":             func(e *Editor) result { return resCancel },
-		"beginning-of-line": func(e *Editor) result { e.pos = 0; return resNone },
-		"backward-char":     func(e *Editor) result { e.pos = max(e.pos-1, 0); return resNone },
-		"backward-word":     func(e *Editor) result { e.pos = wordLeft(e.buf, e.pos); return resNone },
-		"delete-char":       (*Editor).deleteChar,
-		"backward-delete-char": func(e *Editor) result {
+		"beginning-of-line": do(func(e *Editor) { e.pos = 0 }),
+		"backward-char":     do(func(e *Editor) { e.pos = max(e.pos-1, 0) }),
+		"backward-word":     do(func(e *Editor) { e.pos = wordLeft(e.buf, e.pos) }),
+		"delete-char":       do((*Editor).deleteChar),
+		"backward-delete-char": do(func(e *Editor) {
 			if e.pos > 0 {
 				e.buf = append(e.buf[:e.pos-1], e.buf[e.pos:]...)
 				e.pos--
 			}
-			return resNone
-		},
-		"kill-line":          func(e *Editor) result { e.kill(e.pos, len(e.buf)); return resNone },
-		"backward-kill-line": func(e *Editor) result { e.kill(0, e.pos); return resNone },
-		"unix-line-discard":  func(e *Editor) result { e.kill(0, e.pos); return resNone },
-		"kill-whole-line":    func(e *Editor) result { e.kill(0, len(e.buf)); return resNone },
-		"unix-word-rubout": func(e *Editor) result {
+		}),
+		"kill-line":          do(func(e *Editor) { e.kill(e.pos, len(e.buf)) }),
+		"backward-kill-line": do(func(e *Editor) { e.kill(0, e.pos) }),
+		"unix-line-discard":  do(func(e *Editor) { e.kill(0, e.pos) }),
+		"kill-whole-line":    do(func(e *Editor) { e.kill(0, len(e.buf)) }),
+		"unix-word-rubout": do(func(e *Editor) {
 			i := e.pos
 			for i > 0 && unicode.IsSpace(e.buf[i-1]) {
 				i--
@@ -39,65 +41,59 @@ func init() {
 				i--
 			}
 			e.kill(i, e.pos)
-			return resNone
-		},
-		"backward-kill-word": func(e *Editor) result { e.kill(wordLeft(e.buf, e.pos), e.pos); return resNone },
-		"kill-word":          func(e *Editor) result { e.kill(e.pos, wordRight(e.buf, e.pos)); return resNone },
-		"yank": func(e *Editor) result {
+		}),
+		"backward-kill-word": do(func(e *Editor) { e.kill(wordLeft(e.buf, e.pos), e.pos) }),
+		"kill-word":          do(func(e *Editor) { e.kill(e.pos, wordRight(e.buf, e.pos)) }),
+		"yank": do(func(e *Editor) {
 			e.insert(e.yank...)
 			e.yanked = append([]rune{}, e.yank...)
-			return resNone
-		},
-		"undo": func(e *Editor) result { e.undoLast(); return resNone },
-		"transpose-chars": func(e *Editor) result {
+		}),
+		"undo": do((*Editor).undoLast),
+		"transpose-chars": do(func(e *Editor) {
 			if e.pos > 0 && len(e.buf) > 1 {
 				i := min(e.pos, len(e.buf)-1)
 				e.buf[i-1], e.buf[i] = e.buf[i], e.buf[i-1]
 				e.pos = i + 1
 			}
-			return resNone
-		},
-		"upcase-word":                       func(e *Editor) result { e.caseWord(unicode.ToUpper, unicode.ToUpper); return resNone },
-		"downcase-word":                     func(e *Editor) result { e.caseWord(unicode.ToLower, unicode.ToLower); return resNone },
-		"capitalize-word":                   func(e *Editor) result { e.caseWord(unicode.ToUpper, unicode.ToLower); return resNone },
-		"clear-screen":                      func(e *Editor) result { e.clear("\x1b[H\x1b[2J"); return resNone },
-		"complete":                          func(e *Editor) result { e.complete(); return resNone },
-		"menu-complete":                     func(e *Editor) result { e.complete(); return resNone },
-		"previous-history":                  func(e *Editor) result { e.historyMove(1); return resNone },
-		"next-history":                      func(e *Editor) result { e.historyMove(-1); return resNone },
-		"history-search-backward":           func(e *Editor) result { e.historyMove(1); return resNone },
-		"history-search-forward":            func(e *Editor) result { e.historyMove(-1); return resNone },
-		"history-substring-search-backward": func(e *Editor) result { e.historyMove(1); return resNone },
-		"history-substring-search-forward":  func(e *Editor) result { e.historyMove(-1); return resNone },
-		"reverse-search-history":            func(e *Editor) result { e.startSearch(); return resNone },
-		"forward-search-history":            func(e *Editor) result { e.startSearch(); return resNone },
-		"bracketed-paste-begin":             func(e *Editor) result { e.paste(); return resNone },
+		}),
+		"upcase-word":                       do(func(e *Editor) { e.caseWord(unicode.ToUpper, unicode.ToUpper) }),
+		"downcase-word":                     do(func(e *Editor) { e.caseWord(unicode.ToLower, unicode.ToLower) }),
+		"capitalize-word":                   do(func(e *Editor) { e.caseWord(unicode.ToUpper, unicode.ToLower) }),
+		"clear-screen":                      do(func(e *Editor) { e.clear("\x1b[H\x1b[2J") }),
+		"complete":                          do((*Editor).complete),
+		"menu-complete":                     do((*Editor).complete),
+		"previous-history":                  do(func(e *Editor) { e.historyMove(1) }),
+		"next-history":                      do(func(e *Editor) { e.historyMove(-1) }),
+		"history-search-backward":           do(func(e *Editor) { e.historyMove(1) }),
+		"history-search-forward":            do(func(e *Editor) { e.historyMove(-1) }),
+		"history-substring-search-backward": do(func(e *Editor) { e.historyMove(1) }),
+		"history-substring-search-forward":  do(func(e *Editor) { e.historyMove(-1) }),
+		"reverse-search-history":            do((*Editor).startSearch),
+		"forward-search-history":            do((*Editor).startSearch),
+		"bracketed-paste-begin":             do((*Editor).paste),
 
 		// at the end of the line these accept the suggestion, like fish
-		"forward-char": func(e *Editor) result {
+		"forward-char": do(func(e *Editor) {
 			if !e.acceptGhost(false) {
 				e.pos = min(e.pos+1, len(e.buf))
 			}
-			return resNone
-		},
-		"end-of-line": func(e *Editor) result {
+		}),
+		"end-of-line": do(func(e *Editor) {
 			if !e.acceptGhost(false) {
 				e.pos = len(e.buf)
 			}
-			return resNone
-		},
-		"forward-word": func(e *Editor) result {
+		}),
+		"forward-word": do(func(e *Editor) {
 			if !e.acceptGhost(true) {
 				e.pos = wordRight(e.buf, e.pos)
 			}
-			return resNone
-		},
+		}),
 		"edit-and-execute-command": (*Editor).editAndExecute,
 		// vi-insert names of the same functions
 		"vi-unix-word-rubout":    func(e *Editor) result { return actions["unix-word-rubout"](e) },
-		"vi-eof-maybe":           func(e *Editor) result { return e.deleteChar() },
-		"accept-suggestion":      func(e *Editor) result { e.acceptGhost(false); return resNone },
-		"accept-suggestion-word": func(e *Editor) result { e.acceptGhost(true); return resNone },
+		"vi-eof-maybe":           do((*Editor).deleteChar),
+		"accept-suggestion":      do(func(e *Editor) { e.acceptGhost(false) }),
+		"accept-suggestion-word": do(func(e *Editor) { e.acceptGhost(true) }),
 	}
 }
 
@@ -127,11 +123,10 @@ var defaultKeymap = map[string]string{
 	"C-x C-e": "edit-and-execute-command",
 }
 
-func (e *Editor) deleteChar() result {
+func (e *Editor) deleteChar() {
 	if e.pos < len(e.buf) {
 		e.buf = append(e.buf[:e.pos], e.buf[e.pos+1:]...)
 	}
-	return resNone
 }
 
 // caseWord changes the case of the word after the cursor: first letter with

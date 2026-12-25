@@ -13,74 +13,71 @@ import (
 // Command Names"), registered into actions.
 func addReadlineActions() {
 	for name, f := range map[string]action{
-		"beginning-of-history":      (*Editor).beginningOfHistory,
-		"end-of-history":            (*Editor).endOfHistory,
+		"beginning-of-history":      do((*Editor).beginningOfHistory),
+		"end-of-history":            do((*Editor).endOfHistory),
 		"character-search":          func(e *Editor) result { return e.charSearch(1) },
 		"character-search-backward": func(e *Editor) result { return e.charSearch(-1) },
-		"delete-horizontal-space":   (*Editor).deleteHorizontalSpace,
-		"set-mark":                  func(e *Editor) result { e.mark = e.pos; return resNone },
-		"exchange-point-and-mark":   (*Editor).exchangePointAndMark,
-		"kill-region":               func(e *Editor) result { e.region(true); return resNone },
-		"copy-region-as-kill":       func(e *Editor) result { e.region(false); return resNone },
-		"copy-backward-word":        func(e *Editor) result { e.copyKill(wordLeft(e.buf, e.pos), e.pos); return resNone },
-		"copy-forward-word":         func(e *Editor) result { e.copyKill(e.pos, wordRight(e.buf, e.pos)); return resNone },
+		"delete-horizontal-space":   do((*Editor).deleteHorizontalSpace),
+		"set-mark":                  do(func(e *Editor) { e.mark = e.pos }),
+		"exchange-point-and-mark":   do((*Editor).exchangePointAndMark),
+		"kill-region":               do(func(e *Editor) { e.region(true) }),
+		"copy-region-as-kill":       do(func(e *Editor) { e.region(false) }),
+		"copy-backward-word":        do(func(e *Editor) { e.copyKill(wordLeft(e.buf, e.pos), e.pos) }),
+		"copy-forward-word":         do(func(e *Editor) { e.copyKill(e.pos, wordRight(e.buf, e.pos)) }),
 		"insert-comment":            (*Editor).insertComment,
 		"quoted-insert":             (*Editor).quotedInsert,
-		"tab-insert":                func(e *Editor) result { e.insert('\t'); return resNone },
-		"revert-line":               (*Editor).revertLine,
-		"transpose-words":           func(e *Editor) result { e.transposeWords(wordLeft, wordRight); return resNone },
-		"shell-transpose-words":     func(e *Editor) result { e.transposeWords(shellWordLeft, shellWordRight); return resNone },
-		"shell-forward-word":        func(e *Editor) result { e.pos = shellWordRight(e.buf, e.pos); return resNone },
-		"shell-backward-word":       func(e *Editor) result { e.pos = shellWordLeft(e.buf, e.pos); return resNone },
-		"shell-kill-word":           func(e *Editor) result { e.kill(e.pos, shellWordRight(e.buf, e.pos)); return resNone },
-		"shell-backward-kill-word":  func(e *Editor) result { e.kill(shellWordLeft(e.buf, e.pos), e.pos); return resNone },
-		"yank-last-arg":             (*Editor).yankLastArg,
-		"insert-last-argument":      (*Editor).yankLastArg,
-		"yank-nth-arg":              (*Editor).yankNthArg,
-		"yank-pop":                  (*Editor).yankPop,
-		"vi-undo":                   func(e *Editor) result { e.undoLast(); return resNone },
-		"vi-movement-mode": func(e *Editor) result {
+		"tab-insert":                do(func(e *Editor) { e.insert('\t') }),
+		"revert-line":               do((*Editor).revertLine),
+		"transpose-words":           do(func(e *Editor) { e.transposeWords(wordLeft, wordRight) }),
+		"shell-transpose-words":     do(func(e *Editor) { e.transposeWords(shellWordLeft, shellWordRight) }),
+		"shell-forward-word":        do(func(e *Editor) { e.pos = shellWordRight(e.buf, e.pos) }),
+		"shell-backward-word":       do(func(e *Editor) { e.pos = shellWordLeft(e.buf, e.pos) }),
+		"shell-kill-word":           do(func(e *Editor) { e.kill(e.pos, shellWordRight(e.buf, e.pos)) }),
+		"shell-backward-kill-word":  do(func(e *Editor) { e.kill(shellWordLeft(e.buf, e.pos), e.pos) }),
+		"yank-last-arg":             do((*Editor).yankLastArg),
+		"insert-last-argument":      do((*Editor).yankLastArg),
+		"yank-nth-arg":              do((*Editor).yankNthArg),
+		"yank-pop":                  do((*Editor).yankPop),
+		"vi-undo":                   do((*Editor).undoLast),
+		"vi-movement-mode": do(func(e *Editor) {
 			if e.sh.Vi {
 				e.viEnterNormal()
 			}
-			return resNone
-		},
-		"clear-display":         func(e *Editor) result { e.clear("\x1b[H\x1b[2J\x1b[3J"); return resNone },
-		"overwrite-mode":        func(e *Editor) result { e.overwrite = !e.overwrite; return resNone },
-		"display-shell-version": (*Editor).displayShellVersion,
-		"re-read-init-file":     (*Editor).reReadInit,
-		"tilde-expand":          (*Editor).tildeExpand,
+		}),
+		"clear-display":         do(func(e *Editor) { e.clear("\x1b[H\x1b[2J\x1b[3J") }),
+		"overwrite-mode":        do(func(e *Editor) { e.overwrite = !e.overwrite }),
+		"display-shell-version": do((*Editor).displayShellVersion),
+		"re-read-init-file":     do((*Editor).reReadInit),
+		"tilde-expand":          do((*Editor).tildeExpand),
 		"operate-and-get-next":  (*Editor).operateAndGetNext,
-		"start-kbd-macro":       func(e *Editor) result { e.recording, e.recorded = true, nil; return resNone },
-		"end-kbd-macro":         (*Editor).endKbdMacro,
+		"start-kbd-macro":       do(func(e *Editor) { e.recording, e.recorded = true, nil }),
+		"end-kbd-macro":         do((*Editor).endKbdMacro),
 		"call-last-kbd-macro":   (*Editor).callKbdMacro,
-		"possible-completions":  func(e *Editor) result { e.listCompletions(e.completions()); return resNone },
-		"insert-completions":    (*Editor).insertCompletions,
-		"menu-complete-backward": func(e *Editor) result {
+		"possible-completions":  do(func(e *Editor) { e.listCompletions(e.completions()) }),
+		"insert-completions":    do((*Editor).insertCompletions),
+		"menu-complete-backward": do(func(e *Editor) {
 			e.complete()
 			if e.menu != nil {
 				e.menu.move(-1)
 				e.replace(e.menu.start, e.menu.end, []rune(e.menu.cands[e.menu.sel].Insert))
 				e.menu.end = e.pos
 			}
-			return resNone
-		},
-		"complete-into-braces":     (*Editor).completeIntoBraces,
-		"dynamic-complete-history": (*Editor).completeHistoryWords,
-		"dabbrev-expand":           (*Editor).completeHistoryWords,
-		"glob-complete-word":       func(e *Editor) result { e.forced("glob", false); return resNone },
-		"glob-list-expansions":     func(e *Editor) result { e.forced("glob-expand", true); return resNone },
-		"glob-expand-word":         (*Editor).globExpandWord,
-		"history-expand-line":      func(e *Editor) result { e.historyExpand(); return resNone },
-		"magic-space": func(e *Editor) result {
+		}),
+		"complete-into-braces":     do((*Editor).completeIntoBraces),
+		"dynamic-complete-history": do((*Editor).completeHistoryWords),
+		"dabbrev-expand":           do((*Editor).completeHistoryWords),
+		"glob-complete-word":       do(func(e *Editor) { e.forced("glob", false) }),
+		"glob-list-expansions":     do(func(e *Editor) { e.forced("glob-expand", true) }),
+		"glob-expand-word":         do((*Editor).globExpandWord),
+		"history-expand-line":      do((*Editor).historyExpand),
+		"magic-space": do(func(e *Editor) {
 			e.historyExpand()
 			e.insert(' ')
-			return resNone
-		},
+		}),
 		"non-incremental-reverse-search-history":       func(e *Editor) result { return e.startNSearch(-1, 0) },
 		"non-incremental-forward-search-history":       func(e *Editor) result { return e.startNSearch(1, 0) },
-		"non-incremental-reverse-search-history-again": func(e *Editor) result { e.nsSearch("", -1, false, false); return resNone },
-		"non-incremental-forward-search-history-again": func(e *Editor) result { e.nsSearch("", 1, false, false); return resNone },
+		"non-incremental-reverse-search-history-again": do(func(e *Editor) { e.nsSearch("", -1, false, false) }),
+		"non-incremental-forward-search-history-again": do(func(e *Editor) { e.nsSearch("", 1, false, false) }),
 	} {
 		actions[name] = f
 	}
@@ -89,8 +86,8 @@ func addReadlineActions() {
 		if k == "" {
 			k = kind
 		}
-		actions["complete-"+kind] = func(e *Editor) result { e.forced(k, false); return resNone }
-		actions["possible-"+kind+"-completions"] = func(e *Editor) result { e.forced(k, true); return resNone }
+		actions["complete-"+kind] = do(func(e *Editor) { e.forced(k, false) })
+		actions["possible-"+kind+"-completions"] = do(func(e *Editor) { e.forced(k, true) })
 	}
 }
 
@@ -155,7 +152,7 @@ func (e *Editor) takeCount() int {
 	return n
 }
 
-func (e *Editor) beginningOfHistory() result {
+func (e *Editor) beginningOfHistory() {
 	cmd, pos, ok := e.hist.Older("", -1)
 	for ok {
 		var c string
@@ -170,16 +167,14 @@ func (e *Editor) beginningOfHistory() result {
 		}
 		e.buf, e.pos = []rune(cmd), len([]rune(cmd))
 	}
-	return resNone
 }
 
-func (e *Editor) endOfHistory() result {
+func (e *Editor) endOfHistory() {
 	if e.histIdx != -1 || e.histQuery != nil {
 		e.buf = append([]rune{}, e.histQuery...)
 		e.pos = len(e.buf)
 		e.histIdx = -1
 	}
-	return resNone
 }
 
 // charSearch reads a character and moves to its count'th occurrence after
@@ -210,7 +205,7 @@ func (e *Editor) charSearch(dir int) result {
 	return resNone
 }
 
-func (e *Editor) deleteHorizontalSpace() result {
+func (e *Editor) deleteHorizontalSpace() {
 	i, j := e.pos, e.pos
 	for i > 0 && (e.buf[i-1] == ' ' || e.buf[i-1] == '\t') {
 		i--
@@ -220,15 +215,13 @@ func (e *Editor) deleteHorizontalSpace() result {
 	}
 	e.buf = append(e.buf[:i], e.buf[j:]...)
 	e.pos = i
-	return resNone
 }
 
-func (e *Editor) exchangePointAndMark() result {
+func (e *Editor) exchangePointAndMark() {
 	if e.mark < 0 || e.mark > len(e.buf) {
-		return resNone
+		return
 	}
 	e.pos, e.mark = e.mark, e.pos
-	return resNone
 }
 
 // region kills (or copies) the text between point and mark.
@@ -285,10 +278,9 @@ func quotedRune(k Key) rune {
 	return keyRune(k)
 }
 
-func (e *Editor) revertLine() result {
+func (e *Editor) revertLine() {
 	e.buf = append([]rune{}, e.origLine...)
 	e.pos = min(e.origPos, len(e.buf))
-	return resNone
 }
 
 // transposeWords drags the word before point past the word after it, as
@@ -407,7 +399,7 @@ func nthWord(line string, n int) (string, bool) {
 // yankLastArg inserts the last word of the previous history entry;
 // repeated, the last word of older entries in turn, replacing the inserted
 // one. With a numeric argument, that word (as yank-nth-arg).
-func (e *Editor) yankLastArg() result {
+func (e *Editor) yankLastArg() {
 	st := &e.lastArg
 	if e.lastFn == "yank-last-arg" || e.lastFn == "insert-last-argument" {
 		// a negative argument moves to newer entries
@@ -417,7 +409,7 @@ func (e *Editor) yankLastArg() result {
 		}
 		_, p, ok := next("", st.from)
 		if !ok {
-			return resNone
+			return
 		}
 		st.from = p
 	} else {
@@ -427,74 +419,70 @@ func (e *Editor) yankLastArg() result {
 		}
 		_, p, ok := e.hist.Older("", -1)
 		if !ok {
-			return resNone
+			return
 		}
 		st.from, st.start, st.end = p, e.pos, e.pos
 	}
 	cmd, ok := e.hist.At(st.from)
 	if !ok {
-		return resNone
+		return
 	}
 	w, ok := nthWord(cmd, st.n)
 	if !ok {
-		return resNone
+		return
 	}
 	e.replace(st.start, st.end, []rune(w))
 	st.end = e.pos
-	return resNone
 }
 
 // yankNthArg inserts word n (default 1) of the previous history entry.
-func (e *Editor) yankNthArg() result {
+func (e *Editor) yankNthArg() {
 	n := 1
 	if e.argWasSet {
 		n = e.count
 	}
 	cmd, _, ok := e.hist.Older("", -1)
 	if !ok {
-		return resNone
+		return
 	}
 	if w, ok := nthWord(cmd, n); ok {
 		e.insert([]rune(w)...)
 	}
-	return resNone
 }
 
 // yankPop replaces the text just yanked with the next older kill, rotating
 // the kill ring; only right after a yank.
-func (e *Editor) yankPop() result {
+func (e *Editor) yankPop() {
 	if (e.lastFn != "yank" && e.lastFn != "yank-pop") || len(e.killRing) < 2 {
-		return resNone
+		return
 	}
 	n := len(e.yanked)
 	start := e.pos - n
 	if start < 0 {
-		return resNone
+		return
 	}
 	e.killRing = append(e.killRing[1:], e.killRing[0])
 	e.yank = e.killRing[0]
 	e.replace(start, e.pos, e.yank)
 	e.yanked = append([]rune{}, e.yank...)
-	return resNone
 }
 
 // tildeExpand expands a leading ~ or ~user of the word at point.
-func (e *Editor) tildeExpand() result {
+func (e *Editor) tildeExpand() {
 	start := shellWordLeft(e.buf, min(e.pos+1, len(e.buf)))
 	if start >= len(e.buf) || e.buf[start] != '~' {
-		return resNone
+		return
 	}
 	end := shellWordRight(e.buf, start)
 	name, rest, slash := strings.Cut(string(e.buf[start+1:end]), "/")
 	home := complete.HomeOf(name)
 	if home == "" {
-		return resNone
+		return
 	}
 	if slash {
 		home += "/" + rest
 	}
 	e.replace(start, end, []rune(home))
-	return resNone
 }
 
 // operateAndGetNext accepts the line, and the next edit starts with the
@@ -509,9 +497,9 @@ func (e *Editor) operateAndGetNext() result {
 	return resAccept
 }
 
-func (e *Editor) endKbdMacro() result {
+func (e *Editor) endKbdMacro() {
 	if !e.recording {
-		return resNone
+		return
 	}
 	e.recording = false
 	// drop the keys of this binding (C-x ))
@@ -520,7 +508,6 @@ func (e *Editor) endKbdMacro() result {
 		e.recorded = e.recorded[:len(e.recorded)-n]
 	}
 	e.kbdMacro = e.recorded
-	return resNone
 }
 
 func (e *Editor) callKbdMacro() result { return e.replay(e.kbdMacro) }
@@ -579,10 +566,9 @@ func (e *Editor) applyCompletions(start int, cands []complete.Candidate) {
 	e.listCompletions(start, cands)
 }
 
-func (e *Editor) insertCompletions() result {
+func (e *Editor) insertCompletions() {
 	start, cands := e.completions()
 	e.insertAll(start, cands, " ")
-	return resNone
 }
 
 // insertAll replaces the word with all candidates, without the trailing
@@ -600,14 +586,14 @@ func (e *Editor) insertAll(start int, cands []complete.Candidate, cut string) {
 
 // completeIntoBraces inserts the candidates as a brace expansion: the
 // common prefix, then {rest,rest,...}.
-func (e *Editor) completeIntoBraces() result {
+func (e *Editor) completeIntoBraces() {
 	start, cands := complete.Forced(e.buf, e.pos, e.source(), "file")
 	if len(cands) == 0 {
-		return resNone
+		return
 	}
 	if len(cands) == 1 {
 		e.replace(start, e.pos, []rune(cands[0].Insert))
-		return resNone
+		return
 	}
 	var ins []string
 	for _, c := range cands {
@@ -618,7 +604,6 @@ func (e *Editor) completeIntoBraces() result {
 		ins[i] = ins[i][len(p):]
 	}
 	e.replace(start, e.pos, []rune(p+"{"+strings.Join(ins, ",")+"}"))
-	return resNone
 }
 
 func commonPrefix(s []string) string {
@@ -633,7 +618,7 @@ func commonPrefix(s []string) string {
 
 // completeHistoryWords completes the word before point from the words of
 // recent history entries.
-func (e *Editor) completeHistoryWords() result {
+func (e *Editor) completeHistoryWords() {
 	var words []string
 	from := -1
 	for n := 0; n < 1000; n++ {
@@ -646,14 +631,12 @@ func (e *Editor) completeHistoryWords() result {
 	}
 	start, cands := complete.Words(e.buf, e.pos, words)
 	e.applyCompletions(start, cands)
-	return resNone
 }
 
 // globExpandWord replaces the word with the files its pattern matches.
-func (e *Editor) globExpandWord() result {
+func (e *Editor) globExpandWord() {
 	start, cands := complete.Forced(e.buf, e.pos, e.source(), "glob-expand")
 	e.insertAll(start, cands, " /")
-	return resNone
 }
 
 // historyExpand performs history expansion on the line (bash: history -p).
@@ -669,27 +652,25 @@ func (e *Editor) historyExpand() {
 
 // reReadInit applies the inputrc again, on top of the current bindings, as
 // readline's re-read-init-file does.
-func (e *Editor) reReadInit() result {
+func (e *Editor) reReadInit() {
 	if e.sh.ReReadInit == nil {
-		return resNone
+		return
 	}
 	e.sh.ReReadInit(e.sh.Vi)
 	for seq := range e.sh.Bindings {
 		e.addPrefixes(seq)
 	}
-	return resNone
 }
 
 // displayShellVersion prints bash's version under the line, which stays,
 // and continues editing below, as bash's display-shell-version does.
-func (e *Editor) displayShellVersion() result {
+func (e *Editor) displayShellVersion() {
 	if e.sh.Version == "" {
-		return resNone
+		return
 	}
 	e.finish()
 	e.write(e.content("").out.String() + "\x1b[0m\r\nGNU bash, version " + e.sh.Version + "\r\n")
 	e.cursorRow = 0
-	return resNone
 }
 
 // lowerKey is the key with its letter lowercased (do-lowercase-version).
