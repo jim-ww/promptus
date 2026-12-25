@@ -314,6 +314,7 @@ func init() {
 		"vi-fetch-history": viDo(func(e *Editor, c viCmd) {
 			if !c.explicit {
 				e.beginningOfHistory()
+				e.pos = 0
 			} else if e.sh.HistExpand != nil {
 				if line, ok := e.sh.HistExpand("!" + strconv.Itoa(c.n)); ok {
 					e.buf, e.pos = []rune(line), 0

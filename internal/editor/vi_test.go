@@ -114,6 +114,7 @@ func TestViHistory(t *testing.T) {
 		{"k", "", "<esc>k", "cat a b", 0},
 		{"2k", "", "<esc>2k", "echo first", 0},
 		{"kkj", "", "<esc>kkj", "cat a b", 0},
+		{"G", "x", "<esc>G", "echo first", 0},
 		{"count G", "x", "<esc>3G", "hist !3", 0},
 		{"yank-arg", "echo", "<esc>_", "echo b", 6},
 		{"yank-arg count", "echo", "<esc>2_", "echo a", 6},
