@@ -26,11 +26,17 @@ type TTY struct {
 	erase   byte   // the tty's erase character: what Backspace sends
 }
 
+// Open opens the controlling terminal.
 func Open() (*TTY, error) {
 	f, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
 	if err != nil {
 		return nil, err
 	}
+	return New(f)
+}
+
+// New uses f, a terminal opened for reading and writing.
+func New(f *os.File) (*TTY, error) {
 	t := &TTY{f: f, fd: int(f.Fd())}
 	if cur, err := unix.IoctlGetTermios(t.fd, unix.TCGETS); err == nil {
 		t.erase = cur.Cc[unix.VERASE]
