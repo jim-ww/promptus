@@ -13,18 +13,21 @@
         "aarch64-darwin"
       ];
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
+      # flakes do not see git tags: releases are versioned by goreleaser
+      version = "0-unstable-${builtins.substring 0 8 (self.lastModifiedDate or "19700101")}-${self.shortRev or self.dirtyShortRev or "unknown"}";
     in
     {
       packages = forAllSystems (pkgs: {
         default = pkgs.buildGoModule {
           pname = "promptus";
-          version = "0-unstable-${self.lastModifiedDate or "19700101"}";
+          inherit version;
           src = self;
           vendorHash = "sha256-tn+FVveoU5j+PDChxq1LENW9i4JNDaAHF28W2vjpPwA=";
           subPackages = [ "." ];
           ldflags = [
             "-s"
             "-w"
+            "-X main.version=${version}"
           ];
           checkFlags = [ "-short" ]; # the end-to-end tests need tmux
           meta = {
