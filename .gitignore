@@ -2,3 +2,4 @@ docs/
 session-*.md
 DESIGN.md
 result
+dist/
