@@ -112,3 +112,15 @@ func TestInputrcBindingsApply(t *testing.T) {
 		t.Errorf("got %q", string(e.buf))
 	}
 }
+
+func TestKeyName(t *testing.T) {
+	for n, want := range map[string]string{
+		"Control-u": `\C-u`, "ctrl-x": `\C-x`, "C-a": `\C-a`, "Meta-f": `\ef`, "M-Rubout": `\e\d`,
+		"DEL": `\d`, "Escape": `\e`, "ESC": `\e`, "Newline": `\n`, "LFD": `\n`, "Return": `\r`,
+		"RET": `\r`, "Space": " ", "SPC": " ", "Tab": `\t`, "x": "x", "C-Space": `\C- `,
+	} {
+		if got := keyName(n); got != want {
+			t.Errorf("keyName(%q) = %q, want %q", n, got, want)
+		}
+	}
+}

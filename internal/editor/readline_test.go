@@ -29,7 +29,8 @@ func rlEditor(t *testing.T, line string, hist ...string) *Editor {
 		"C-x e": "call-last-kbd-macro", "M-<": "beginning-of-history", "M->": "end-of-history",
 		"C-f": "forward-char", "C-b": "backward-char", "M-b": "backward-word", "C-d": "delete-char",
 		"M-C-f": "shell-forward-word", "M-C-b": "shell-backward-word", "C-o": "operate-and-get-next",
-		"up":  "previous-history",
+		"up": "previous-history", "M-B": "do-lowercase-version", "A": "do-lowercase-version",
+		"M-X": "do-lowercase-version",
 		"M-u": "upcase-word", "M-l": "downcase-word", "M-c": "capitalize-word",
 		"C-x C-k": "kill-region", "C-x C-c": "copy-region-as-kill",
 	}
@@ -69,6 +70,12 @@ func TestReadlineFunctions(t *testing.T) {
 		{"character-search-backward", "a.b.c", nil, "<M-C-]>.", "a.b.c", 3},
 		{"delete-horizontal-space", "a    b", nil, "<C-b><C-b><M-\\>", "ab", 1},
 		{"quoted-insert", "", nil, "<C-v><tab>", "\t", -1},
+		{"quoted-insert enter", "", nil, "<C-v><enter>", "\r", -1},
+		{"quoted-insert esc", "", nil, "<C-v><esc>", "\x1b", -1},
+		{"quoted-insert control", "", nil, "<C-v><C-a>", "\x01", -1},
+		{"do-lowercase-version", "one two", nil, "<M-B>", "one two", 4},
+		{"do-lowercase-version rune", "", nil, "A", "a", -1},
+		{"do-lowercase-version unbound", "x", nil, "<M-X>", "x", -1},
 		{"revert-line", "orig", nil, "<C-w>new<M-r>", "orig", -1},
 		{"mark", "abc", nil, "<C-a><C-@><C-f><C-f><C-x><C-x>", "abc", 0},
 		{"kbd macro", "", nil, "<C-x>(ab<C-x>)<C-x>e", "abab", -1},
@@ -131,7 +138,7 @@ func TestHistWords(t *testing.T) {
 // the end of the line), then types keys.
 func TestBoundFunctions(t *testing.T) {
 	dir := t.TempDir()
-	for _, f := range []string{"fa", "fb"} {
+	for _, f := range []string{"fa", "fb", "ga1", "ga2"} {
 		if err := os.WriteFile(filepath.Join(dir, f), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -151,6 +158,7 @@ func TestBoundFunctions(t *testing.T) {
 		{"glob-expand-word", "cat f*", -1, "", "cat fa fb fdir ", -1, false},
 		{"complete-into-braces", "cat fa", -1, "", "cat fa ", -1, false},
 		{"complete-into-braces", "cat fd", -1, "", "cat fdir/", -1, false},
+		{"complete-into-braces", "cat g", -1, "", "cat ga{1,2}", -1, false},
 		{"complete-into-braces", "cat x", -1, "", "cat x", -1, false},
 		{"glob-expand-word", "cat f[ab]", -1, "", "cat fa fb ", -1, false},
 		{"glob-complete-word", "cat fd", -1, "", "cat fdir/", -1, false},
