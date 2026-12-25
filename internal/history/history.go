@@ -275,38 +275,36 @@ func (h *History) add(e Entry) {
 		copy(h.sorted[j+1:], h.sorted[j:])
 		h.sorted[j] = e.Cmd
 	}
-	h.index[e.Cmd] = len(h.entries)
-	if e.Cwd != "" {
-		h.byCwd[e.Cwd] = append(h.byCwd[e.Cwd], len(h.entries))
-	}
-	if e.Prev != "" && h.byPrev != nil {
-		h.byPrev[e.Prev] = append(h.byPrev[e.Prev], len(h.entries))
-	}
-	h.entries = append(h.entries, e)
+	h.push(e)
 	if len(h.entries) > 2*len(h.index)+1024 {
 		h.compact()
 	}
 }
 
-func (h *History) compact() {
-	out := h.entries[:0]
-	clear(h.byCwd)
-	if h.byPrev != nil {
-		clear(h.byPrev)
+// push appends an entry and indexes it.
+func (h *History) push(e Entry) {
+	i := len(h.entries)
+	h.index[e.Cmd] = i
+	if e.Cwd != "" {
+		h.byCwd[e.Cwd] = append(h.byCwd[e.Cwd], i)
 	}
-	for _, e := range h.entries {
+	if e.Prev != "" && h.byPrev != nil {
+		h.byPrev[e.Prev] = append(h.byPrev[e.Prev], i)
+	}
+	h.entries = append(h.entries, e)
+}
+
+// compact drops the tombstones.
+func (h *History) compact() {
+	old := h.entries
+	h.entries = old[:0]
+	clear(h.byCwd)
+	clear(h.byPrev)
+	for _, e := range old {
 		if e.Cmd != "" {
-			h.index[e.Cmd] = len(out)
-			if e.Cwd != "" {
-				h.byCwd[e.Cwd] = append(h.byCwd[e.Cwd], len(out))
-			}
-			if e.Prev != "" && h.byPrev != nil {
-				h.byPrev[e.Prev] = append(h.byPrev[e.Prev], len(out))
-			}
-			out = append(out, e)
+			h.push(e)
 		}
 	}
-	h.entries = out
 }
 
 // Prepare builds the prefix and previous command indexes; done by the
@@ -422,26 +420,17 @@ func (h *History) suggest(prefix, cwd string) string {
 // is older than position from, and its position; from -1 starts at the
 // newest. ok is false when there is none.
 func (h *History) Older(query string, from int) (cmd string, pos int, ok bool) {
-	if from < 0 || from > len(h.entries) {
-		from = len(h.entries)
-	}
-	for i := from - 1; i >= 0; i-- {
-		if e := &h.entries[i]; e.Cmd != "" && e.Cmd != query && strings.Contains(e.Cmd, query) {
-			return e.Cmd, i, true
-		}
-	}
-	return "", 0, false
+	return h.Find(containing(query), from, true)
 }
 
 // Newer is Older towards the newest entries: the oldest entry containing
 // query that is newer than position from.
 func (h *History) Newer(query string, from int) (cmd string, pos int, ok bool) {
-	for i := max(from+1, 0); i < len(h.entries); i++ {
-		if e := &h.entries[i]; e.Cmd != "" && e.Cmd != query && strings.Contains(e.Cmd, query) {
-			return e.Cmd, i, true
-		}
-	}
-	return "", 0, false
+	return h.Find(containing(query), from, false)
+}
+
+func containing(query string) func(string) bool {
+	return func(cmd string) bool { return cmd != query && strings.Contains(cmd, query) }
 }
 
 // Find returns the entry nearest to position from (-1: after the newest)
