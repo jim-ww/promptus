@@ -161,132 +161,81 @@ func (e *Editor) viKey(k Key) result {
 	v.countKeys = nil
 	defer func() { v.count = 0 }()
 
-	switch name {
-	case "vi-insertion-mode":
-		e.viInsert(e.pos)
-	case "vi-append-mode":
-		e.viInsert(e.pos + 1)
-	case "vi-insert-beg":
-		e.viInsert(firstNonBlank(e.buf))
-	case "vi-append-eol":
-		e.viInsert(len(e.buf))
-	case "vi-delete-to", "vi-change-to", "vi-yank-to":
-		op := viOperators[name]
-		if unicode.IsUpper(k.Rune) { // D, C, Y: to the end of the line
+	if f := viActions[name]; f != nil {
+		return f(e, viCmd{name, k, n, explicit})
+	}
+	if _, ok := viMotions[name]; ok {
+		e.viMotion(viRune(name, k), 0)
+		return resNone
+	}
+	if f := actions[name]; f != nil {
+		return f(e)
+	}
+	return resNone
+}
+
+// viCmd is a command mode key and its count.
+type viCmd struct {
+	name     string // the function the key is bound to
+	k        Key
+	n        int  // count, 1 without
+	explicit bool // a count was typed
+}
+
+type viAction func(*Editor, viCmd) result
+
+// viDo adapts a function that never ends the edit.
+func viDo(f func(*Editor, viCmd)) viAction {
+	return func(e *Editor, c viCmd) result { f(e, c); return resNone }
+}
+
+// viActions are the functions command mode runs itself; motions and other
+// functions run as in insert mode.
+var viActions map[string]viAction
+
+func init() {
+	waitChar := func(r rune) viAction {
+		return viDo(func(e *Editor, c viCmd) { e.vi.waitChar = r })
+	}
+	operator := viDo(func(e *Editor, c viCmd) {
+		op := viOperators[c.name]
+		if unicode.IsUpper(c.k.Rune) { // D, C, Y: to the end of the line
 			e.viApply(op, e.pos, len(e.buf))
-			return resNone
+			return
 		}
-		v.op, v.opCount = op, v.count
-		v.count = 0
-		return resNone
-	case "vi-subst":
-		if unicode.IsUpper(k.Rune) {
-			e.viApply('c', 0, len(e.buf))
-		} else {
-			e.viApply('c', e.pos, min(e.pos+n, len(e.buf)))
-		}
-	case "vi-delete":
-		e.viApply('d', e.pos, min(e.pos+n, len(e.buf)))
-	case "vi-rubout":
-		e.viApply('d', max(e.pos-n, 0), e.pos)
-	case "vi-change-char", "vi-char-search", "vi-set-mark", "vi-goto-mark":
-		r := map[string]rune{"vi-change-char": 'r', "vi-set-mark": 'm', "vi-goto-mark": '`'}[name]
-		if name == "vi-char-search" {
-			r = viRune(name, k)
-			if r == ';' || r == ',' {
-				e.viMotion(r, 0)
-				return resNone
-			}
-		}
-		v.waitChar = r
-		return resNone
-	case "vi-change-case":
-		for i := 0; i < n && e.pos < len(e.buf); i++ {
-			c := e.buf[e.pos]
-			if unicode.IsUpper(c) {
-				e.buf[e.pos] = unicode.ToLower(c)
-			} else {
-				e.buf[e.pos] = unicode.ToUpper(c)
-			}
-			e.pos++
-		}
-		e.clampNormal()
-	case "vi-put":
-		if len(e.yank) > 0 {
-			if !unicode.IsUpper(k.Rune) && e.pos < len(e.buf) {
-				e.pos++
-			}
-			for range n {
-				e.insert(e.yank...)
-			}
-			e.pos = max(e.pos-1, 0)
-		}
-	case "vi-undo", "undo":
-		e.undoLast()
-		e.clampNormal()
-	case "revert-line":
-		e.revertLine()
-		e.clampNormal()
-	case "previous-history", "next-history":
+		e.vi.op, e.vi.opCount = op, e.vi.count
+		e.vi.count = 0
+	})
+	undo := viDo(func(e *Editor, c viCmd) { e.undoLast(); e.clampNormal() })
+	history := viDo(func(e *Editor, c viCmd) {
 		d := 1
-		if name == "next-history" {
+		if c.name == "next-history" {
 			d = -1
 		}
-		for range n {
+		for range c.n {
 			e.historyMove(d)
 		}
 		e.pos = 0
-	case "vi-redo":
-		return e.viRedo(explicit, n)
-	case "vi-replace":
-		v.replace, v.replOrig = true, append([]rune{}, e.buf...)
-		e.overwrite = true
-		e.viInsert(e.pos)
-	case "vi-fetch-history":
-		if !explicit {
-			e.beginningOfHistory()
-		} else if e.sh.HistExpand != nil {
-			if line, ok := e.sh.HistExpand("!" + strconv.Itoa(n)); ok {
-				e.buf, e.pos = []rune(line), 0
-			}
-		}
-	case "vi-search", "non-incremental-reverse-search-history", "non-incremental-forward-search-history":
-		// vi_mode.c rl_vi_search: / older, ? newer
+	})
+	// vi_mode.c rl_vi_search: / older, ? newer
+	search := func(e *Editor, c viCmd) result {
 		dir, pchar := -1, rune(0)
-		if name == "non-incremental-forward-search-history" || name == "vi-search" && k.Rune == '?' {
+		if c.name == "non-incremental-forward-search-history" || c.name == "vi-search" && c.k.Rune == '?' {
 			dir = 1
 		}
-		if k.Rune == '/' && dir < 0 || k.Rune == '?' && dir > 0 {
-			pchar = k.Rune
+		if c.k.Rune == '/' && dir < 0 || c.k.Rune == '?' && dir > 0 {
+			pchar = c.k.Rune
 		}
 		return e.startNSearch(dir, pchar)
-	case "vi-search-again":
-		// rl_vi_search_again: n older, N newer, as patterns
-		if k.Rune == 'N' {
-			e.nsSearch("", 1, true, false)
-		} else {
-			e.nsSearch("", -1, k.Rune == 'n', false)
-		}
-	case "vi-yank-arg":
-		e.viInsert(e.pos + 1)
-		e.insert(' ')
-		w := -1
-		if explicit {
-			w = n - 1 // vi counts words from 1
-		}
-		if cmd, _, ok := e.hist.Older("", -1); ok {
-			if s, ok := nthWord(cmd, w); ok {
-				e.insert([]rune(s)...)
-			}
-		}
-	case "bash-vi-complete", "vi-complete":
+	}
+	complete := viDo(func(e *Editor, c viCmd) {
 		if e.pos < len(e.buf) && !unicode.IsSpace(e.buf[e.pos]) {
 			if e.pos+1 < len(e.buf) && !unicode.IsSpace(e.buf[e.pos+1]) {
 				e.pos = viWordEnd(e.buf, e.pos, true)
 			}
 			e.pos++
 		}
-		switch k.Rune {
+		switch c.k.Rune {
 		case '*':
 			e.insertCompletions()
 			e.viInsert(e.pos)
@@ -296,26 +245,115 @@ func (e *Editor) viKey(k Key) result {
 			e.complete()
 			e.viInsert(e.pos)
 		}
-	case "vi-tilde-expand":
-		e.tildeExpand()
-		e.viInsert(e.pos)
-	case "vi-edit-and-execute-command", "edit-and-execute-command":
-		return e.editAndExecute()
-	case "vi-eof-maybe", "accept-line":
-		return resAccept
-	case "vi-unix-word-rubout":
-		return actions["unix-word-rubout"](e)
-	case "vi-movement-mode", "":
-	default:
-		if _, ok := viMotions[name]; ok {
-			e.viMotion(viRune(name, k), 0)
-			return resNone
-		}
-		if f := actions[name]; f != nil {
-			return f(e)
-		}
+	})
+	editAndExecute := func(e *Editor, c viCmd) result { return e.editAndExecute() }
+	accept := func(e *Editor, c viCmd) result { return resAccept }
+
+	viActions = map[string]viAction{
+		"vi-insertion-mode": viDo(func(e *Editor, c viCmd) { e.viInsert(e.pos) }),
+		"vi-append-mode":    viDo(func(e *Editor, c viCmd) { e.viInsert(e.pos + 1) }),
+		"vi-insert-beg":     viDo(func(e *Editor, c viCmd) { e.viInsert(firstNonBlank(e.buf)) }),
+		"vi-append-eol":     viDo(func(e *Editor, c viCmd) { e.viInsert(len(e.buf)) }),
+		"vi-delete-to":      operator,
+		"vi-change-to":      operator,
+		"vi-yank-to":        operator,
+		"vi-subst": viDo(func(e *Editor, c viCmd) {
+			if unicode.IsUpper(c.k.Rune) {
+				e.viApply('c', 0, len(e.buf))
+			} else {
+				e.viApply('c', e.pos, min(e.pos+c.n, len(e.buf)))
+			}
+		}),
+		"vi-delete":      viDo(func(e *Editor, c viCmd) { e.viApply('d', e.pos, min(e.pos+c.n, len(e.buf))) }),
+		"vi-rubout":      viDo(func(e *Editor, c viCmd) { e.viApply('d', max(e.pos-c.n, 0), e.pos) }),
+		"vi-change-char": waitChar('r'),
+		"vi-set-mark":    waitChar('m'),
+		"vi-goto-mark":   waitChar('`'),
+		"vi-char-search": viDo(func(e *Editor, c viCmd) {
+			if r := viRune(c.name, c.k); r == ';' || r == ',' {
+				e.viMotion(r, 0)
+			} else {
+				e.vi.waitChar = r
+			}
+		}),
+		"vi-change-case": viDo(func(e *Editor, c viCmd) {
+			for i := 0; i < c.n && e.pos < len(e.buf); i++ {
+				r := e.buf[e.pos]
+				if unicode.IsUpper(r) {
+					e.buf[e.pos] = unicode.ToLower(r)
+				} else {
+					e.buf[e.pos] = unicode.ToUpper(r)
+				}
+				e.pos++
+			}
+			e.clampNormal()
+		}),
+		"vi-put": viDo(func(e *Editor, c viCmd) {
+			if len(e.yank) == 0 {
+				return
+			}
+			if !unicode.IsUpper(c.k.Rune) && e.pos < len(e.buf) {
+				e.pos++
+			}
+			for range c.n {
+				e.insert(e.yank...)
+			}
+			e.pos = max(e.pos-1, 0)
+		}),
+		"vi-undo":          undo,
+		"undo":             undo,
+		"revert-line":      viDo(func(e *Editor, c viCmd) { e.revertLine(); e.clampNormal() }),
+		"previous-history": history,
+		"next-history":     history,
+		"vi-redo":          func(e *Editor, c viCmd) result { return e.viRedo(c.explicit, c.n) },
+		"vi-replace": viDo(func(e *Editor, c viCmd) {
+			e.vi.replace, e.vi.replOrig = true, append([]rune{}, e.buf...)
+			e.overwrite = true
+			e.viInsert(e.pos)
+		}),
+		"vi-fetch-history": viDo(func(e *Editor, c viCmd) {
+			if !c.explicit {
+				e.beginningOfHistory()
+			} else if e.sh.HistExpand != nil {
+				if line, ok := e.sh.HistExpand("!" + strconv.Itoa(c.n)); ok {
+					e.buf, e.pos = []rune(line), 0
+				}
+			}
+		}),
+		"vi-search":                              search,
+		"non-incremental-reverse-search-history": search,
+		"non-incremental-forward-search-history": search,
+		// rl_vi_search_again: n older, N newer, as patterns
+		"vi-search-again": viDo(func(e *Editor, c viCmd) {
+			if c.k.Rune == 'N' {
+				e.nsSearch("", 1, true, false)
+			} else {
+				e.nsSearch("", -1, c.k.Rune == 'n', false)
+			}
+		}),
+		"vi-yank-arg": viDo(func(e *Editor, c viCmd) {
+			e.viInsert(e.pos + 1)
+			e.insert(' ')
+			w := -1
+			if c.explicit {
+				w = c.n - 1 // vi counts words from 1
+			}
+			if cmd, _, ok := e.hist.Older("", -1); ok {
+				if s, ok := nthWord(cmd, w); ok {
+					e.insert([]rune(s)...)
+				}
+			}
+		}),
+		"bash-vi-complete":            complete,
+		"vi-complete":                 complete,
+		"vi-tilde-expand":             viDo(func(e *Editor, c viCmd) { e.tildeExpand(); e.viInsert(e.pos) }),
+		"vi-edit-and-execute-command": editAndExecute,
+		"edit-and-execute-command":    editAndExecute,
+		"vi-eof-maybe":                accept,
+		"accept-line":                 accept,
+		"vi-unix-word-rubout":         func(e *Editor, c viCmd) result { return actions["unix-word-rubout"](e) },
+		"vi-movement-mode":            viDo(func(e *Editor, c viCmd) {}),
 	}
-	return resNone
 }
 
 // viChar handles the character after r, f, F, t, T, m and `.
