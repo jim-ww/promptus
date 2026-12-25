@@ -59,12 +59,15 @@ var viDefault = map[string]string{
 }
 
 // viMotions are the functions that move the cursor, by the vi key they
-// stand for (the key's case picks the variant: w W, f F, ...).
-var viMotions = map[string]bool{
-	"backward-char": true, "forward-char": true, "vi-next-word": true, "vi-prev-word": true,
-	"vi-end-word": true, "beginning-of-line": true, "vi-first-print": true, "end-of-line": true,
-	"vi-column": true, "vi-char-search": true, "vi-match": true, "vi-goto-mark": true,
+// stand for; an upper case key picks the second one (w W, ...).
+var viMotions = map[string][2]rune{
+	"backward-char": {'h'}, "forward-char": {'l'}, "vi-next-word": {'w', 'W'}, "vi-prev-word": {'b', 'B'},
+	"vi-end-word": {'e', 'E'}, "beginning-of-line": {'0'}, "vi-first-print": {'^'}, "end-of-line": {'$'},
+	"vi-column": {'|'}, "vi-char-search": {'f'}, "vi-match": {'%'}, "vi-goto-mark": {'`'},
 }
+
+// viOperators take a motion.
+var viOperators = map[string]rune{"vi-delete-to": 'd', "vi-change-to": 'c', "vi-yank-to": 'y'}
 
 // viChanges start a change that . repeats.
 var viChanges = map[string]bool{
@@ -98,43 +101,14 @@ func (e *Editor) viBinding(k Key) string {
 
 // viRune is the vi key a function stands for, for motions and operators.
 func viRune(name string, k Key) rune {
-	upper := k.Rune != 0 && unicode.IsUpper(k.Rune)
-	pick := func(lower, up rune) rune {
-		if upper {
-			return up
-		}
-		return lower
+	if name == "vi-char-search" && strings.ContainsRune("fFtT;,", k.Rune) {
+		return k.Rune
 	}
-	switch name {
-	case "backward-char":
-		return 'h'
-	case "forward-char":
-		return 'l'
-	case "vi-next-word":
-		return pick('w', 'W')
-	case "vi-prev-word":
-		return pick('b', 'B')
-	case "vi-end-word":
-		return pick('e', 'E')
-	case "beginning-of-line":
-		return '0'
-	case "vi-first-print":
-		return '^'
-	case "end-of-line":
-		return '$'
-	case "vi-column":
-		return '|'
-	case "vi-match":
-		return '%'
-	case "vi-goto-mark":
-		return '`'
-	case "vi-char-search":
-		if strings.ContainsRune("fFtT;,", k.Rune) {
-			return k.Rune
-		}
-		return 'f'
+	m := viMotions[name]
+	if m[1] != 0 && k.Rune != 0 && unicode.IsUpper(k.Rune) {
+		return m[1]
 	}
-	return 0
+	return m[0]
 }
 
 // viKey handles a key in command mode.
@@ -167,7 +141,7 @@ func (e *Editor) viKey(k Key) result {
 	explicit := v.count > 0
 
 	if v.op != 0 {
-		if op := viRune(name, k); op == 0 && viOperator(name) == v.op { // dd, cc, yy: whole line
+		if op := viRune(name, k); op == 0 && viOperators[name] == v.op { // dd, cc, yy: whole line
 			e.viApply(v.op, 0, len(e.buf))
 			v.op, v.count = 0, 0
 			return resNone
@@ -197,7 +171,7 @@ func (e *Editor) viKey(k Key) result {
 	case "vi-append-eol":
 		e.viInsert(len(e.buf))
 	case "vi-delete-to", "vi-change-to", "vi-yank-to":
-		op := viOperator(name)
+		op := viOperators[name]
 		if unicode.IsUpper(k.Rune) { // D, C, Y: to the end of the line
 			e.viApply(op, e.pos, len(e.buf))
 			return resNone
@@ -333,7 +307,7 @@ func (e *Editor) viKey(k Key) result {
 		return actions["unix-word-rubout"](e)
 	case "vi-movement-mode", "":
 	default:
-		if viMotions[name] {
+		if _, ok := viMotions[name]; ok {
 			e.viMotion(viRune(name, k), 0)
 			return resNone
 		}
@@ -371,10 +345,6 @@ func (e *Editor) viChar(k Key) result {
 		e.viMotion(c, k.Rune)
 	}
 	return resNone
-}
-
-func viOperator(name string) rune {
-	return map[string]rune{"vi-delete-to": 'd', "vi-change-to": 'c', "vi-yank-to": 'y'}[name]
 }
 
 // viRedo repeats the last change (vi-redo), with a new count if given.
