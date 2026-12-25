@@ -87,9 +87,15 @@ func TestVi(t *testing.T) {
 		{"one two", 7, "<esc>0wcwX<esc>", "one X", 4}, // at the end of the line
 		{"a b c", 5, "<esc>0c2wX<esc>", "X c", 0},     // with a count
 		{"a.b c", 5, "<esc>0cWX<esc>", "X c", 0},
-		{"a.b.c", 5, "<esc>F.", "a.b.c", 3}, // find backward
-		{"a.b.c", 5, "<esc>T.", "a.b.c", 4}, // till backward
-		{"a.b.c", 5, "<esc>Fz", "a.b.c", 4}, // not found
+		{"a.b.c", 5, "<esc>F.", "a.b.c", 3},  // find backward
+		{"a.b.c", 5, "<esc>T.", "a.b.c", 4},  // till backward
+		{"a.b.c", 5, "<esc>2F.", "a.b.c", 1}, // with a count
+		{"a.b.c", 5, "<esc>02f.", "a.b.c", 3},
+		{"a.b.c", 5, "<esc>02t.", "a.b.c", 2},
+		{"abcd", 4, "<esc>03rx", "xxxd", 2},    // on the last character changed
+		{"abcd", 4, "<esc>2ma0x", "bcd", 0},    // a count before m is dropped
+		{"a.b.c", 5, "<esc>02f.;", "a.b.c", 3}, // ; repeats with no count
+		{"a.b.c", 5, "<esc>Fz", "a.b.c", 4},    // not found
 		{"a.b.c", 5, "<esc>0fz", "a.b.c", 0},
 		{"a.b.c", 5, "<esc>0t.", "a.b.c", 0},    // till: just before
 		{"a.b.c", 5, "<esc>F.,", "a.b.c", 3},    // , finds forward: none

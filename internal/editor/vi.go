@@ -159,7 +159,11 @@ func (e *Editor) viKey(k Key) result {
 		v.rec = append(append([]Key{}, v.countKeys...), k)
 	}
 	v.countKeys = nil
-	defer func() { v.count = 0 }()
+	defer func() {
+		if v.waitChar == 0 { // else the count is for the character's command
+			v.count = 0
+		}
+	}()
 
 	if f := viActions[name]; f != nil {
 		return f(e, viCmd{name, k, n, explicit})
@@ -368,15 +372,18 @@ func (e *Editor) viChar(k Key) result {
 	}
 	switch c {
 	case 'r':
-		for i := 0; i < max(v.count, 1) && e.pos+i < len(e.buf); i++ {
-			e.buf[e.pos+i] = k.Rune
+		end := min(e.pos+max(v.count, 1), len(e.buf))
+		for i := e.pos; i < end; i++ {
+			e.buf[i] = k.Rune
 		}
+		e.pos = max(end-1, e.pos) // on the last character changed
 		v.count = 0
 	case 'm':
 		if v.marks == nil {
 			v.marks = map[rune]int{}
 		}
 		v.marks[k.Rune] = e.pos
+		v.count = 0
 	case '`':
 		e.viMotion('`', k.Rune)
 	default:
