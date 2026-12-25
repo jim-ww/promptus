@@ -26,3 +26,16 @@ func TestParseWidgets(t *testing.T) {
 		}
 	}
 }
+
+func FuzzParseWidgets(f *testing.F) {
+	f.Add(`"\C-t" "echo \"x\""` + "\n" + `"\C-x\C-w": "READLINE_POINT=0"`)
+	f.Add(`"\"" "\\"` + "\n\"")
+	f.Fuzz(func(t *testing.T, body string) {
+		keys, cmds := parseWidgets(body)
+		for k, i := range keys {
+			if i < 0 || i >= len(cmds) {
+				t.Fatalf("key %q: command %d of %d", k, i, len(cmds))
+			}
+		}
+	})
+}
