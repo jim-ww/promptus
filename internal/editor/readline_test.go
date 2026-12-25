@@ -127,42 +127,96 @@ func TestHistWords(t *testing.T) {
 	}
 }
 
-func TestCompletionFunctions(t *testing.T) {
+// TestBoundFunctions binds fn to C-x x, runs it with the cursor at pos (-1:
+// the end of the line), then types keys.
+func TestBoundFunctions(t *testing.T) {
 	dir := t.TempDir()
 	for _, f := range []string{"fa", "fb"} {
 		if err := os.WriteFile(filepath.Join(dir, f), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
+	os.Mkdir(filepath.Join(dir, "fdir"), 0o700)
+	t.Setenv("HOME", "/home/u")
 	tests := []struct {
 		fn, line string
+		pos      int
+		keys     string
 		want     string
+		wpos     int  // -1: don't check
+		menu     bool // the menu is open
 	}{
-		{"insert-completions", "cat f", "cat fa fb "},
-		{"complete-into-braces", "cat f", "cat f{a,b}"},
-		{"glob-expand-word", "cat f*", "cat fa fb "},
-		{"dynamic-complete-history", "x hel", "x hello "},
+		{"insert-completions", "cat fa", -1, "", "cat fa ", -1, false},
+		{"complete-into-braces", "cat fa", -1, "", "cat fa ", -1, false},
+		{"complete-into-braces", "cat fd", -1, "", "cat fdir/", -1, false},
+		{"complete-into-braces", "cat x", -1, "", "cat x", -1, false},
+		{"glob-expand-word", "cat f[ab]", -1, "", "cat fa fb ", -1, false},
+		{"glob-complete-word", "cat fd", -1, "", "cat fdir/", -1, false},
+		{"glob-list-expansions", "cat f*", -1, "", "cat f*", -1, true},
+		{"dynamic-complete-history", "x hel", -1, "", "x hello ", -1, false},
+		{"possible-completions", "cat f", -1, "", "cat f", -1, true},
+		{"possible-completions", "cat x", -1, "", "cat x", -1, false},
+		{"menu-complete", "cat f", -1, "", "cat f", -1, true}, // as Tab
+		{"menu-complete-backward", "cat f", -1, "", "cat fdir/", -1, true},
+		{"complete-filename", "ls f", -1, "", "ls f", -1, true},
+		{"possible-filename-completions", "ls fa", -1, "", "ls fa", -1, true},
+		{"complete-command", "x cm", -1, "", "x cmd", -1, true},
+		{"complete-variable", "echo $V", -1, "", "echo $VAR", -1, true},
+		{"complete-username", "~r", -1, "", "~root/", -1, false},
+		{"complete-hostname", "ssh a@lo", -1, "", "ssh a@localhost ", -1, false},
+		{"copy-backward-word", "one two", -1, "<C-y>", "one twotwo", -1, false},
+		{"copy-forward-word", "one two", 0, "<C-e><C-y>", "one twoone", -1, false},
+		{"tab-insert", "a", -1, "", "a\t", -1, false},
+		{"shell-transpose-words", `a "b c"`, -1, "", `"b c" a`, -1, false},
+		{"shell-forward-word", `"a b" c`, 0, "", `"a b" c`, 5, false},
+		{"shell-kill-word", `"a b" c`, 0, "", " c", 0, false},
+		{"shell-backward-kill-word", `a "b c"`, -1, "", "a ", 2, false},
+		{"overwrite-mode", "abc", 0, "x", "xbc", 1, false},
+		{"tilde-expand", "ls ~/x", -1, "", "ls /home/u/x", -1, false},
+		{"tilde-expand", "ls x", -1, "", "ls x", -1, false},
+		{"backward-kill-line", "abc", 1, "", "bc", 0, false},
+		{"kill-word", "one two", 0, "", " two", 0, false},
+		{"transpose-chars", "ab", -1, "", "ba", 2, false},
+		{"transpose-chars", "abc", 1, "", "bac", 2, false},
+		{"history-search-backward", "he", -1, "", "hello", -1, false},
+		{"history-substring-search-backward", "ll", -1, "", "hello", -1, false},
+		{"universal-argument", "", -1, "x", "xxxx", -1, false},
+		{"universal-argument", "", -1, "<C-x>xx", "xxxxxxxxxxxxxxxx", -1, false},
+		{"non-incremental-forward-search-history", "", -1, "x<enter>", "", -1, false},
+		{"non-incremental-reverse-search-history-again", "", -1, "", "", -1, false},
 	}
 	for _, tt := range tests {
-		e := rlEditor(t, tt.line, "echo hello")
+		e := rlEditor(t, tt.line, "hello")
+		if tt.pos >= 0 {
+			e.pos = tt.pos
+		}
+		e.nsPos = -1
 		e.sh.Cwd = dir
+		e.sh.Commands = func() []string { return []string{"cmd", "cmd2"} }
+		e.sh.Vars = func() []string { return []string{"VAR", "VAR2"} }
 		e.sh.Compgen = func(action, word string) []string {
-			if action != "-G" {
-				return nil
+			switch action {
+			case "-G":
+				m, _ := filepath.Glob(filepath.Join(dir, word))
+				for i := range m {
+					m[i] = filepath.Base(m[i])
+				}
+				return m
+			case "-u":
+				return []string{"root"}
+			case "-A hostname":
+				return []string{"localhost"}
 			}
-			m, _ := filepath.Glob(filepath.Join(dir, word))
-			for i := range m {
-				m[i] = filepath.Base(m[i])
-			}
-			return m
+			return nil
 		}
 		e.sh.Bindings["C-x x"] = tt.fn
+		e.sh.Bindings["C-e"] = "end-of-line"
 		e.addPrefixes("C-x x")
-		for _, k := range keys("<C-x>x") {
+		for _, k := range keys("<C-x>x" + tt.keys) {
 			e.handle(k)
 		}
-		if got := string(e.buf); got != tt.want {
-			t.Errorf("%s: %q: got %q, want %q", tt.fn, tt.line, got, tt.want)
+		if got := string(e.buf); got != tt.want || tt.wpos >= 0 && e.pos != tt.wpos || (e.menu != nil) != tt.menu {
+			t.Errorf("%s: %q + %s: got %q pos %d menu %v, want %q pos %d menu %v", tt.fn, tt.line, tt.keys, got, e.pos, e.menu != nil, tt.want, tt.wpos, tt.menu)
 		}
 	}
 }
