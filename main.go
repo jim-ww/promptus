@@ -129,8 +129,11 @@ func runEditor() error {
 			defer os.Remove(m.Body)
 		case "version": // at init
 			s.version = m.Body
-		case "macros": // at init
+		case "macros": // at init, and when macros were bound later
 			s.macros = splitLines(m.Body)
+			s.inputrc = nil
+		case "keymaps": // after a command that may have changed bindings
+			s.mergeKeymaps(m.Body)
 		case "widgets":
 			s.widgetKeys, s.widgetCmds = parseWidgets(m.Body)
 		case "cwd":
@@ -332,6 +335,37 @@ func (s *session) readKeymaps() {
 	vicmd, rest, _ := strings.Cut(rest, "#promptus vars\n")
 	s.rlvars, _, _ = strings.Cut(rest, "#promptus end\n")
 	s.keymaps["emacs"], s.keymaps["vi-insert"], s.keymaps["vi-command"] = emacs, vi, vicmd
+}
+
+// mergeKeymaps adds the bindings and variables of a later snapshot (same
+// format as the keymap file) that are not in the current ones. The snapshot
+// includes promptus' own bindings, which the editor ignores; bindings
+// removed since are kept.
+func (s *session) mergeKeymaps(data string) {
+	if s.keymaps == nil {
+		s.readKeymaps()
+	}
+	emacs, rest, _ := strings.Cut(data, "#promptus vi-insert\n")
+	vi, rest, _ := strings.Cut(rest, "#promptus vi-command\n")
+	vicmd, rest, _ := strings.Cut(rest, "#promptus vars\n")
+	vars, _, _ := strings.Cut(rest, "#promptus end\n")
+	add := func(old, cur string) string {
+		have := map[string]bool{}
+		for _, l := range splitLines(old) {
+			have[l] = true
+		}
+		for _, l := range splitLines(cur) {
+			if !have[l] && !strings.Contains(l, `\C-x\C-_`) {
+				old += "\n" + l
+			}
+		}
+		return old
+	}
+	s.keymaps["emacs"] = add(s.keymaps["emacs"], emacs)
+	s.keymaps["vi-insert"] = add(s.keymaps["vi-insert"], vi)
+	s.keymaps["vi-command"] = add(s.keymaps["vi-command"], vicmd)
+	s.rlvars = add(s.rlvars, vars)
+	s.inputrc, s.viCmd = nil, nil
 }
 
 // request asks the glue for state while it waits in the widget.

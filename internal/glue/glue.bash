@@ -68,8 +68,62 @@ __promptus_precmd() {
 		local x
 		__promptus_capture x bind -X
 		[[ $x == "$__promptus_bindx" ]] || __promptus_set_widgets "$x"
+		# the command may have changed key bindings (bind, or a sourced file)
+		if ((__promptus_rebind)); then
+			__promptus_rebind=0
+			__promptus_new_macros
+			__promptus_capture x __promptus_dump_keymaps
+			__promptus_send keymaps "" "$x"
+		fi
 	fi
 	return "$st"
+}
+
+# readline's keymaps and variables, as the editor reads them
+__promptus_dump_keymaps() {
+	bind -m emacs -p
+	bind -m emacs -s
+	echo '#promptus vi-insert'
+	bind -m vi-insert -p
+	bind -m vi-insert -s
+	echo '#promptus vi-command'
+	bind -m vi-command -p
+	echo '#promptus vars'
+	bind -v
+	echo '#promptus end'
+}
+
+# macros bound since init start the editor too
+__promptus_new_macros() {
+	local km l m n=${#__promptus_macros[@]}
+	for km in emacs vi-insert; do
+		__promptus_capture l bind -m "$km" -s
+		while IFS= read -r m; do
+			[[ $m == '"'* && $m != *'\C-x\C-_'* ]] && __promptus_macros+=("$km"$'\x1f'"$m")
+		done <<<"$l"
+	done
+	((${#__promptus_macros[@]} > n)) || return
+	__promptus_bind_macros "$n"
+	__promptus_join $'\n' "${__promptus_macros[@]}"
+	__promptus_send macros "" "$__promptus_joined"
+}
+
+# PROMPT_COMMAND entries: the DEBUG trap prefix on the first (bash 5.3),
+# __promptus_precmd last; restored when a later assignment dropped them
+__promptus_hook_prompt() {
+	local e
+	local -a a=()
+	for e in ${PROMPT_COMMAND[@]+"${PROMPT_COMMAND[@]}"}; do
+		[[ $e == __promptus_precmd ]] || a+=("$e")
+	done
+	if ((__promptus_compgen_v)) && [[ ${a[0]-} != "$__promptus_pre"* ]]; then
+		if ((${#a[@]})); then
+			a[0]="$__promptus_pre; ${a[0]}"
+		else
+			a=("$__promptus_pre")
+		fi
+	fi
+	PROMPT_COMMAND=("${a[@]}" __promptus_precmd)
 }
 
 # Prompt variables must never be assigned inside the widget: bash keeps raw
@@ -269,6 +323,8 @@ __promptus_edit() { # key lastarg
 	local st=$?
 	((__promptus_disabled)) && return
 	local kind len arg body out
+	[[ ${PROMPT_COMMAND[*]: -1} == __promptus_precmd ]] && { ((!__promptus_compgen_v)) || [[ ${PROMPT_COMMAND[0]} == "$__promptus_pre"* ]]; } ||
+		__promptus_hook_prompt
 	__promptus_expand_prompt
 	# writing to a dead editor would kill bash with SIGPIPE
 	if ! kill -0 "$__promptus_pid" 2>/dev/null; then
@@ -285,6 +341,7 @@ __promptus_edit() { # key lastarg
 			bind -m vi-insert -x '"\C-x\C-_n": __promptus_next "$_"'
 			;;
 		accept)
+			[[ $body =~ (^|[[:space:]\;\&\|\(\{])(bind|source|\.)[[:space:]] ]] && __promptus_rebind=1
 			READLINE_LINE=$body
 			READLINE_POINT=${#READLINE_LINE}
 			__promptus_cont=1 # until the next precmd: bash reads the rest of the command
@@ -416,9 +473,9 @@ __promptus_unbind() {
 # their text through the keymap, where every printable key starts the
 # editor. Macro N (bind -s order, emacs before vi-insert) becomes key
 # "macro:N".
-__promptus_bind_macros() {
-	local m km line i=0 id a=abcdefghijklmnopqrstuvwxyz
-	for m in "${__promptus_macros[@]}"; do
+__promptus_bind_macros() { # [first index]
+	local m km line i=${1:-0} id a=abcdefghijklmnopqrstuvwxyz
+	for m in "${__promptus_macros[@]:i}"; do
 		km=${m%%$'\x1f'*} line=${m#*$'\x1f'}
 		id=${a:i / 26 % 26:1}${a:i % 26:1}
 		if [[ $line =~ ^\"((\\.|[^\"\\])*)\" ]]; then
@@ -480,18 +537,7 @@ __promptus_init() {
 	# editor at the first edit
 	local kmfile=@KEYS_FILE@
 	kmfile=${kmfile%/*}/keymaps.$$
-	{
-		bind -m emacs -p
-		bind -m emacs -s
-		echo '#promptus vi-insert'
-		bind -m vi-insert -p
-		bind -m vi-insert -s
-		echo '#promptus vi-command'
-		bind -m vi-command -p
-		echo '#promptus vars'
-		bind -v
-		echo '#promptus end'
-	} >"$kmfile" 2>/dev/null &
+	__promptus_dump_keymaps >"$kmfile" 2>/dev/null &
 	disown $! 2>/dev/null
 	coproc __PROMPTUS { exec @EXE@ editor; } 2>/dev/null
 	[[ $jc == *m* ]] && set -m
@@ -508,25 +554,19 @@ __promptus_init() {
 	__promptus_send keymapfile "" "$kmfile"
 	__promptus_send version "" "$BASH_VERSION ($MACHTYPE)"
 
-	__promptus_disabled=0 __promptus_cancelled=0 __promptus_cont=0
+	__promptus_disabled=0 __promptus_cancelled=0 __promptus_cont=0 __promptus_rebind=0
 	__promptus_compgen_v=0
 	((BASH_VERSINFO[0] > 5 || BASH_VERSINFO[1] >= 3)) && __promptus_compgen_v=1
 	[[ ${PROMPTUS_AUTOCD-1} == 1 ]] && shopt -s autocd
-	PROMPT_COMMAND=(${PROMPT_COMMAND[@]+"${PROMPT_COMMAND[@]}"} __promptus_precmd)
 	# bash 5.3: the user's DEBUG trap is off from the start of PROMPT_COMMAND
 	# until PS0 restores it before the command runs, so it does not run for
 	# the widget (bash runs it for bind -x commands) or after the user's
 	# PROMPT_COMMAND (timers stopped there). A prefix of the first entry, at
 	# top level (inside a function ${ } and $() do not see the DEBUG trap),
-	# keeping $? for the user's entries.
-	if ((__promptus_compgen_v)); then
-		local pre='__promptus_st=$? __promptus_debug=${ trap -p DEBUG; }; [[ $__promptus_debug ]] && trap - DEBUG; __promptus_status'
-		if [[ ${PROMPT_COMMAND[0]} == __promptus_precmd ]]; then
-			PROMPT_COMMAND=("$pre" "${PROMPT_COMMAND[@]}")
-		else
-			PROMPT_COMMAND[0]="$pre; ${PROMPT_COMMAND[0]}"
-		fi
-	fi
+	# keeping $? for the user's entries. Saves only a set trap: it may run
+	# twice, and a prompt left by Ctrl-C does not run PS0.
+	__promptus_pre='__promptus_st=$? __promptus_t=${ trap -p DEBUG; }; [[ $__promptus_t ]] && { __promptus_debug=$__promptus_t; trap - DEBUG; }; __promptus_status'
+	__promptus_hook_prompt
 	PS0='${__promptus_ps0}'$PS0
 	# bash 5.3 runs ${ ...; } in prompts in the current shell
 	((__promptus_compgen_v)) && PS0='${ __promptus_restore_debug; }'$PS0

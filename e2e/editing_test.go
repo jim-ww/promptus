@@ -355,3 +355,38 @@ func TestBackspaceWithCtrlHBinding(t *testing.T) {
 	s.keys("C-h")
 	s.waitLast("$ echo one")
 }
+
+func TestPromptCommandAssignedAfterInit(t *testing.T) {
+	s := start(t, opts{})
+	s.typ("PROMPT_COMMAND=x=1")
+	s.keys("Enter")
+	s.typ(`echo "${PROMPT_COMMAND[0]##*; }" ${PROMPT_COMMAND[@]: -1}`)
+	s.keys("Enter")
+	s.waitFor("\nx=1 __promptus_precmd\n$")
+}
+
+func TestBindAfterInit(t *testing.T) {
+	s := start(t, opts{})
+	s.typ(`bind '"\C-t": beginning-of-line'; bind '"\C-g": "hello"'`)
+	s.keys("Enter")
+	s.typ("cho x")
+	s.keys("C-t")
+	s.typ("e")
+	s.keys("Enter")
+	s.waitFor("\nx\n$")
+	s.keys("C-g") // macro at an empty prompt
+	s.waitLast("$ hello")
+	s.keys("C-t")
+	s.typ("echo ")
+	s.keys("Enter")
+	s.waitFor("\nhello\n$")
+}
+
+func TestDebugTrapKeptAfterCtrlC(t *testing.T) {
+	s := start(t, opts{after: `trap ': dbg' DEBUG`})
+	s.typ("abc")
+	s.keys("C-c")
+	s.typ("trap -p DEBUG")
+	s.keys("Enter")
+	s.waitFor("\ntrap -- ': dbg' DEBUG\n$")
+}

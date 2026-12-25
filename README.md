@@ -35,8 +35,8 @@ Add this as the **last** line of `~/.bashrc`:
 eval "$(promptus init bash)"
 ```
 
-Keep it last: `PROMPT_COMMAND` and `bind -x` shortcuts set before it are
-kept.
+Bindings and `PROMPT_COMMAND` changed later, in `.bashrc` or at the prompt,
+are picked up at the next prompt.
 
 ## Usage
 
