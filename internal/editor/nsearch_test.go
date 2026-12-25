@@ -30,6 +30,26 @@ func TestFnmatch(t *testing.T) {
 		{"*", "", true},
 		{"a*b*c", "aXbYbZc", true},
 		{"a*b*c", "aXbYbZ", false},
+		{"[[:alpha:]]", "x", true},
+		{"[[:alpha:]]", "1", false},
+		{"[[:alnum:]]", "1", true},
+		{"[[:upper:]]", "A", true},
+		{"[[:upper:]]", "a", false},
+		{"[[:lower:]]", "a", true},
+		{"[[:space:]]", "\n", true},
+		{"[[:blank:]]", "\t", true},
+		{"[[:blank:]]", "\n", false},
+		{"[[:punct:]]", "-", true},
+		{"[[:punct:]]", "a", false},
+		{"[[:xdigit:]]", "F", true},
+		{"[[:xdigit:]]", "g", false},
+		{"[[:cntrl:]]", "\x7f", true},
+		{"[[:print:]]", " ", true},
+		{"[[:graph:]]", " ", false},
+		{"[[:nope:]]", "a", false},
+		{`[a\]]`, "]", true},  // escaped ]
+		{`[a-\z]`, "m", true}, // escaped range end
+		{"[a-]", "-", true},   // - at the end is literal
 	} {
 		if got := fnmatch(tt.pat, tt.s); got != tt.want {
 			t.Errorf("fnmatch(%q, %q) = %v", tt.pat, tt.s, got)
@@ -63,11 +83,21 @@ func TestNonIncrementalSearch(t *testing.T) {
 		{true, "<esc>/zzz<C-w>two<enter>", "echo two", 0},
 		{false, "<M-p>e*o<enter>", "cur", 3}, // emacs: a substring, not a pattern
 		{false, "<M-p>status<enter>", "git status", 0},
+		{false, "<M-p>^ls<enter>", "ls -la", 0},               // emacs: ^ anchors
+		{false, "<M-p>^s<enter>", "cur", 3},                   // anchored: no match
+		{false, "<M-p>x<C-u>two<enter>", "echo two", 0},       // C-u clears
+		{false, "<M-p><C-v>ab<enter>", "cur", 3},              // C-v inserts the next key as is
+		{false, "<M-p><tab><esc><enter>", "cur", 3},           // tab and esc are literal
+		{false, "<M-p><enter>", "cur", 3},                     // no previous search
+		{false, "<M-p>echo<enter><M-n>", "echo one", 0},       // again, older
+		{false, "<M-p>echo<enter><M-n><M-N>", "echo two", 0},  // again, newer
+		{false, "<M-p>  <C-w>status<enter>", "git status", 0}, // C-w over blanks
 	}
 	for _, tt := range tests {
 		sh := Shell{Vi: tt.vi}
 		if !tt.vi {
-			sh.Bindings = map[string]string{"M-p": "non-incremental-reverse-search-history"}
+			sh.Bindings = map[string]string{"M-p": "non-incremental-reverse-search-history",
+				"M-n": "non-incremental-reverse-search-history-again", "M-N": "non-incremental-forward-search-history-again"}
 		}
 		e := &Editor{sh: sh, hist: h, buf: []rune("cur"), pos: 3, nsPos: -1}
 		for _, k := range keys(tt.input) {
