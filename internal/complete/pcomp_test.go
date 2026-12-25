@@ -104,3 +104,23 @@ func TestPrepareInitialWord(t *testing.T) {
 		}
 	}
 }
+
+func TestWithAlias(t *testing.T) {
+	buf := []rune("g push or")
+	r, ok := Prepare(buf, len(buf), DefaultWordBreaks)
+	if !ok {
+		t.Fatal("no request")
+	}
+	n, ok := r.WithAlias("git --no-pager", DefaultWordBreaks)
+	if !ok {
+		t.Fatal("no alias request")
+	}
+	want := Request{Cmd: "git", Text: "or", Prev: "push", Line: "git --no-pager push or", Point: 22,
+		Words: []string{"git", "--no-pager", "push", "or"}, CWord: 3, TextStart: r.TextStart, Steps: "c"}
+	if !reflect.DeepEqual(n, want) {
+		t.Errorf("got %+v\nwant %+v", n, want)
+	}
+	if _, ok := r.WithAlias(" ", DefaultWordBreaks); ok {
+		t.Error("alias without a first word")
+	}
+}

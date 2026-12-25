@@ -143,6 +143,29 @@ func Prepare(buf []rune, pos int, breaks string) (Request, bool) {
 	return r, true
 }
 
+// WithAlias is the request with the command replaced by its alias value,
+// for the progcomp_alias retry of bash's programmable_completions: the
+// first word of the value becomes the command, the line and point shift by
+// the length difference, the word being completed stays. False if the
+// value has no first word.
+func (r Request) WithAlias(value, breaks string) (Request, bool) {
+	ind := skipToDelim(value, 0, "()<>;&| \t\n", false)
+	if ind <= 0 || !strings.HasPrefix(r.Line, r.Cmd) {
+		return r, false
+	}
+	n := r
+	n.Line = value + r.Line[len(r.Cmd):]
+	n.Point = r.Point + len(value) - len(r.Cmd)
+	n.Cmd = value[:ind]
+	n.Steps = "c"
+	n.Words, n.CWord = splitAtDelims(n.Line, breaks, n.Point)
+	n.Prev = ""
+	if len(n.Words) > 0 {
+		n.Prev = n.Words[min(max(n.CWord-1, 0), len(n.Words)-1)]
+	}
+	return n, true
+}
+
 func b2i(b bool) int {
 	if b {
 		return 1

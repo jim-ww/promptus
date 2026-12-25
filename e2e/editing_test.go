@@ -406,3 +406,10 @@ func TestReReadInitFile(t *testing.T) {
 	s.keys("Enter")
 	s.waitFor("\ny\n$")
 }
+
+func TestProgcompAlias(t *testing.T) {
+	s := start(t, opts{before: `PROMPTUS_BASH_COMPLETION=0; shopt -s progcomp_alias; complete -W "alpha beta" mycmd; alias m='mycmd -x'; complete -r -D`})
+	s.typ("m al")
+	s.keys("Tab")
+	s.waitLast("$ m alpha")
+}

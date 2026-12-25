@@ -243,7 +243,13 @@ __promptus_pcomp() { # fields point cword steps
 		break
 	done
 	if ((!__p_found)); then
-		__promptus_send pcomp nospec ""
+		# progcomp_alias: the editor retries with the alias' value
+		# (pcomplete.c programmable_completions)
+		if [[ ${4:-c} == *[cC]* && ${BASH_ALIASES[$__p_cmd]+set} ]] && shopt -q progcomp_alias; then
+			__promptus_send pcomp alias "${BASH_ALIASES[$__p_cmd]}"
+		else
+			__promptus_send pcomp nospec ""
+		fi
 		return
 	fi
 

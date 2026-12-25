@@ -498,18 +498,37 @@ func (s *session) editCommand(text string, vi bool) (string, bool) {
 
 // programmable asks bash to run the completion spec for the request.
 func (s *session) programmable(r complete.Request) (complete.Result, error) {
-	fields := append([]string{r.Cmd, r.Text, r.Prev, r.Line}, r.Words...)
-	s.conn.Send("pcomp", strings.Join(fields, "\x1f"), strconv.Itoa(r.Point), strconv.Itoa(r.CWord), r.Steps)
-	if err := s.conn.Flush(); err != nil {
-		return complete.Result{}, err
-	}
-	m, err := s.conn.Read()
-	if err != nil || m.Kind != "pcomp" {
-		return complete.Result{}, err
-	}
+	var m proto.Msg
 	flags := ""
-	if len(m.Args) > 0 {
-		flags = m.Args[0]
+	// with progcomp_alias, the glue replies "alias" when no compspec
+	// applies and the command is an alias; bash stops after 32 retries
+	for try := 0; ; try++ {
+		fields := append([]string{r.Cmd, r.Text, r.Prev, r.Line}, r.Words...)
+		s.conn.Send("pcomp", strings.Join(fields, "\x1f"), strconv.Itoa(r.Point), strconv.Itoa(r.CWord), r.Steps)
+		if err := s.conn.Flush(); err != nil {
+			return complete.Result{}, err
+		}
+		var err error
+		m, err = s.conn.Read()
+		if err != nil || m.Kind != "pcomp" {
+			return complete.Result{}, err
+		}
+		flags = ""
+		if len(m.Args) > 0 {
+			flags = m.Args[0]
+		}
+		if flags != "alias" {
+			break
+		}
+		breaks := s.breaks
+		if breaks == "" {
+			breaks = complete.DefaultWordBreaks
+		}
+		next, ok := r.WithAlias(m.Body, breaks)
+		if !ok || try >= 32 {
+			return complete.Result{}, nil
+		}
+		r = next
 	}
 	if flags == "nospec" {
 		return complete.Result{}, nil
