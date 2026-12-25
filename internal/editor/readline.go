@@ -120,42 +120,42 @@ var opposite = map[string]string{
 // argument handles digit-argument (M-0..M-9, M--) and universal-argument.
 func (e *Editor) argument(name string, k Key) result {
 	if name == "universal-argument" {
-		if e.argSet {
-			e.arg *= 4
+		if e.arg.set {
+			e.arg.n *= 4
 		} else {
-			e.arg, e.argSet = 4, true
+			e.arg.n, e.arg.set = 4, true
 		}
-		e.argDigits = false
+		e.arg.digits = false
 		return resNone
 	}
 	d := strings.TrimPrefix(k.String(), "M-")
 	switch {
-	case d == "-" && !e.argDigits:
-		e.argNeg = !e.argNeg
-		e.argSet = true
+	case d == "-" && !e.arg.digits:
+		e.arg.neg = !e.arg.neg
+		e.arg.set = true
 	case len(d) == 1 && d[0] >= '0' && d[0] <= '9':
-		if !e.argDigits {
-			e.arg = 0
+		if !e.arg.digits {
+			e.arg.n = 0
 		}
-		e.arg = e.arg*10 + int(d[0]-'0')
-		e.argSet, e.argDigits = true, true
+		e.arg.n = e.arg.n*10 + int(d[0]-'0')
+		e.arg.set, e.arg.digits = true, true
 	}
 	return resNone
 }
 
 // takeCount returns and clears the numeric argument (1 without one).
 func (e *Editor) takeCount() int {
-	if !e.argSet {
+	if !e.arg.set {
 		return 1
 	}
-	n := e.arg
-	if !e.argDigits && n == 0 {
+	n := e.arg.n
+	if !e.arg.digits && n == 0 {
 		n = 1
 	}
-	if e.argNeg {
+	if e.arg.neg {
 		n = -n
 	}
-	e.arg, e.argSet, e.argNeg, e.argDigits = 0, false, false, false
+	e.arg = numArg{}
 	return n
 }
 

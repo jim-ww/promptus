@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -59,41 +60,22 @@ type Editor struct {
 	hl    *highlighter
 	theme Theme
 
-	prompt      string // last line of the prompt, without \001/\002 markers
-	promptWidth int
-	buf         []rune
-	pos         int
-	ghost       string
-	menu        *menu
-	search      *search
-	keyseq      []string        // keys of a multi-key sequence read so far
-	prefixes    map[string]bool // proper prefixes of bound key sequences
-	cols, rows  int
-	cursorRow   int // cursor row relative to the prompt row
+	lineState // reset by every Edit
 
-	vi         viState
+	ghost      string
+	cols, rows int
+
 	yank       []rune // last killed or yanked text
-	undo       []snapshot
-	inserted   bool // last key inserted text (consecutive inserts are one undo step)
-	selfInsert bool // the current key inserted itself
+	selfInsert bool   // the current key inserted itself
 	macroDepth int
 
 	// readline state
-	Next       string // operate-and-get-next: the line the next edit starts with
-	origLine   []rune // the line when editing started (revert-line)
-	origPos    int
-	mark       int
 	killRing   [][]rune // newest first
 	yanked     []rune   // text of the last yank, for yank-pop
 	thisKill   bool     // the current command killed text
 	lastKill   bool     // the previous one did: kills accumulate
 	thisFn     string   // readline function of the current command
 	lastFn     string
-	pending    func(Key) result // a function reading the next key (quoted-insert, ...)
-	arg        int              // numeric argument
-	argSet     bool
-	argNeg     bool
-	argDigits  bool
 	argWasSet  bool // the current command got a numeric argument
 	count      int  // the current command's numeric argument, 1 without
 	lastArg    struct{ from, start, end, n int }
@@ -108,14 +90,45 @@ type Editor struct {
 	histMatches []string
 	prevHistIdx int // histIdx before the current key
 	histScan    int // position in history of the last match; 0: no older ones, -1: none yet
-	histIdx     int
 
-	dirCache map[string][]os.DirEntry // directory listings for path suggestions, per edit
+	nsString string // the last non-incremental search string, kept between lines
+}
+
+// lineState is the editor's state for one line.
+type lineState struct {
+	prompt      string // last line of the prompt, without \001/\002 markers
+	promptWidth int
+	buf         []rune
+	pos         int
+	menu        *menu
+	search      *search
+	keyseq      []string        // keys of a multi-key sequence read so far
+	prefixes    map[string]bool // proper prefixes of bound key sequences
+	cursorRow   int             // cursor row relative to the prompt row
+
+	vi       viState
+	undo     []snapshot
+	inserted bool // last key inserted text (consecutive inserts are one undo step)
+
+	Next     string // operate-and-get-next: the line the next edit starts with
+	origLine []rune // the line when editing started (revert-line)
+	origPos  int
+	mark     int
+	pending  func(Key) result // a function reading the next key (quoted-insert, ...)
+	arg      numArg
+
+	histIdx  int                      // position in histMatches; -1: the line being edited
+	dirCache map[string][]os.DirEntry // directory listings for path suggestions
 
 	// non-incremental search (nsearch.go)
-	ns       *nsearch
-	nsString string // the last search string, kept between lines
-	nsPos    int    // history position of the last match; -1: the line being edited
+	ns    *nsearch
+	nsPos int // history position of the last match; -1: the line being edited
+}
+
+// numArg is a numeric argument being typed.
+type numArg struct {
+	n                int
+	set, neg, digits bool
 }
 
 type snapshot struct {
@@ -161,24 +174,21 @@ func (e *Editor) Edit(sh Shell, prompt, line string, point int, key string) (str
 	e.sh = sh
 	e.theme = sh.Theme
 	e.hl = &highlighter{isCommand: sh.IsCommand, cwd: sh.Cwd, paths: map[string]bool{}, continued: sh.Continued, cdpath: sh.CDPath, vars: sh.Vars}
+	buf := []rune(line)
+	point = min(max(point, 0), len(buf))
+	e.lineState = lineState{
+		buf:      buf,
+		pos:      point,
+		origLine: slices.Clone(buf),
+		origPos:  point,
+		undo:     e.undo[:0],
+		mark:     -1,
+		histIdx:  -1,
+		nsPos:    -1,
+		dirCache: map[string][]os.DirEntry{},
+		prefixes: map[string]bool{},
+	}
 	e.prompt, e.promptWidth = visible(prompt)
-	e.buf = []rune(line)
-	e.pos = min(max(point, 0), len(e.buf))
-	e.menu = nil
-	e.search = nil
-	e.histIdx = -1
-	e.ns, e.nsPos = nil, -1
-	e.dirCache = map[string][]os.DirEntry{}
-	e.vi = viState{}
-	e.undo = e.undo[:0]
-	e.inserted = false
-	e.keyseq = nil
-	e.Next = ""
-	e.origLine, e.origPos = append([]rune{}, e.buf...), e.pos
-	e.mark = -1
-	e.pending = nil
-	e.arg, e.argSet, e.argNeg, e.argDigits = 0, false, false, false
-	e.prefixes = map[string]bool{}
 	for _, m := range []map[string]string{defaultKeymap, sh.Bindings} {
 		for seq := range m {
 			e.addPrefixes(seq)
@@ -187,7 +197,6 @@ func (e *Editor) Edit(sh Shell, prompt, line string, point int, key string) (str
 	for seq := range sh.Widgets {
 		e.addPrefixes(seq)
 	}
-	e.cursorRow = 0
 	e.cols, e.rows = e.tty.Size()
 
 	if err := e.tty.Raw(); err != nil {
@@ -282,7 +291,7 @@ func (e *Editor) dispatch(k Key) result {
 		return f(k)
 	}
 	// digits (and a leading -) after a numeric argument extend it
-	if e.argSet && (k.Rune >= '0' && k.Rune <= '9' || k.Rune == '-' && !e.argDigits) {
+	if e.arg.set && (k.Rune >= '0' && k.Rune <= '9' || k.Rune == '-' && !e.arg.digits) {
 		return e.argument("digit-argument", k)
 	}
 	if e.search == nil && e.menu == nil && !e.vi.normal {
@@ -386,7 +395,7 @@ func (e *Editor) run(name string, k Key) result {
 		}
 		return resNone
 	}
-	e.argWasSet = e.argSet
+	e.argWasSet = e.arg.set
 	n := e.takeCount()
 	if n < 0 {
 		if o, ok := opposite[name]; ok {
