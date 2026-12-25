@@ -36,6 +36,9 @@ var redirOps = []string{"&>>", "<<<", "<<-", "&>", ">>", ">|", "<>", "<&", ">&",
 
 func (h *highlighter) styles(buf []rune) []style {
 	p := &parser{h: h, buf: buf, st: make([]style, len(buf))}
+	if h.vars != nil {
+		h.mentioned = mentions(buf)
+	}
 	for p.i < len(p.buf) {
 		p.list(0)
 		if p.i < len(p.buf) { // a stray closer
@@ -593,7 +596,11 @@ func (p *parser) dollar() {
 				}
 			}
 		}
-		fill(p.st, start, p.i, stVariable)
+		s := stVariable
+		if name := string(p.buf[start+2 : max(start+2, p.i-1)]); p.buf[p.i-1] == '}' && isName(name) && p.h.unset(name) {
+			s = stUnset
+		}
+		fill(p.st, start, p.i, s)
 	case next == '\'':
 		p.single(2)
 	case next == '"':
@@ -606,7 +613,11 @@ func (p *parser) dollar() {
 		for j < len(p.buf) && isNameRune(p.buf[j]) {
 			j++
 		}
-		p.mark(j-p.i, stVariable)
+		s := stVariable
+		if p.h.unset(string(p.buf[p.i+1 : j])) {
+			s = stUnset
+		}
+		p.mark(j-p.i, s)
 	default:
 		p.i++
 	}

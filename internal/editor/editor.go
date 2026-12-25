@@ -160,7 +160,7 @@ func (e *Editor) Edit(sh Shell, prompt, line string, point int, key string) (str
 	}
 	e.sh = sh
 	e.theme = sh.Theme
-	e.hl = &highlighter{isCommand: sh.IsCommand, cwd: sh.Cwd, paths: map[string]bool{}, continued: sh.Continued, cdpath: sh.CDPath}
+	e.hl = &highlighter{isCommand: sh.IsCommand, cwd: sh.Cwd, paths: map[string]bool{}, continued: sh.Continued, cdpath: sh.CDPath, vars: sh.Vars}
 	e.prompt, e.promptWidth = visible(prompt)
 	e.buf = []rune(line)
 	e.pos = min(max(point, 0), len(e.buf))

@@ -81,3 +81,18 @@ func TestMultiLinePaste(t *testing.T) {
 	s.keys("Enter")
 	s.waitFor("\none\ntwo\n$")
 }
+
+func TestErrorHighlighting(t *testing.T) {
+	s := start(t, opts{})
+	s.typ("cd nodir; cat <nofile; echo $HOME $UNSET_X)")
+	s.waitLast("$ cd nodir; cat <nofile; echo $HOME $UNSET_X)")
+	sc := s.tmux("capture-pane", "-p", "-e")
+	for _, red := range []string{"nodir", "nofile", "$UNSET_X)"} { // the ) too
+		if !strings.Contains(sc, "\x1b[31m"+red) {
+			t.Errorf("%q not red in %q", red, sc)
+		}
+	}
+	if strings.Contains(sc, "\x1b[31m$HOME") {
+		t.Errorf("$HOME red in %q", sc)
+	}
+}

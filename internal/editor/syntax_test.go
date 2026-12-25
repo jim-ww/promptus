@@ -11,7 +11,7 @@ import (
 // styleCodes shows styles as one letter per rune.
 var styleCodes = map[style]byte{
 	stPlain: '.', stCommand: 'c', stError: 'e', stOperator: 'o', stString: 's',
-	stVariable: 'v', stComment: '#', stPath: 'p', stOption: '-',
+	stVariable: 'v', stComment: '#', stPath: 'p', stOption: '-', stUnset: 'u',
 }
 
 func TestSyntaxStyles(t *testing.T) {
@@ -93,7 +93,7 @@ func FuzzSyntax(f *testing.F) {
 	for _, s := range []string{"for x in a; do echo $x; done", "case $x in a) ls;; esac", `echo "$(ls ${x:-y})"`, "cat <<-EOF\n\tx\n\tEOF", "[[ a < b ]]", "a=(1 2) ((x++))"} {
 		f.Add(s)
 	}
-	h := &highlighter{isCommand: func(string) bool { return true }, paths: map[string]bool{}}
+	h := &highlighter{isCommand: func(string) bool { return true }, paths: map[string]bool{}, vars: func() []string { return []string{"x"} }}
 	f.Fuzz(func(t *testing.T, s string) {
 		if st := h.styles([]rune(s)); len(st) != len([]rune(s)) {
 			t.Fatalf("%d styles for %d runes", len(st), len([]rune(s)))
@@ -125,5 +125,28 @@ func TestSyntaxCDPath(t *testing.T) {
 	}
 	if st := h.styles([]rune("cd ./proj")); st[3] != stError {
 		t.Error("./ does not use CDPATH")
+	}
+}
+
+func TestSyntaxUnsetVariables(t *testing.T) {
+	h := &highlighter{isCommand: func(string) bool { return true }, paths: map[string]bool{},
+		vars: func() []string { return []string{"HOME", "PATH"} }}
+	for in, want := range map[string]string{
+		"echo $HOME $NOPE":         "cccc.vvvvv.uuuuu",
+		`echo "${NOPE}" ${HOME}`:   "cccc.suuuuuuus.vvvvvvv",
+		"echo ${NOPE:-x} $1 $?":    "cccc.vvvvvvvvvv.vv.vv",
+		"x=1; echo $x":             "...o.cccc.vv",
+		"for f in a; do echo $f":   "ccc.v.cc..o.cc.cccc.vv",
+		"read -r line; echo $line": "cccc.--.....o.cccc.vvvvv",
+		"echo ${NOP":               "cccc.vvvvv", // unfinished
+	} {
+		st := h.styles([]rune(in))
+		got := make([]byte, len(st))
+		for i, s := range st {
+			got[i] = styleCodes[s]
+		}
+		if string(got) != want {
+			t.Errorf("%q\n got  %s\n want %s", in, got, want)
+		}
 	}
 }

@@ -29,6 +29,7 @@ const (
 	stMatch  // fuzzy search match
 	stAccent // search marker and prompt
 	stBold   // selected search entry
+	stUnset  // a variable that is not set
 	stCount
 )
 
@@ -36,19 +37,20 @@ const (
 type Theme [stCount]string
 
 var themeNames = map[string]style{
-	"HL_COMMAND":    stCommand,
-	"HL_ERROR":      stError,
-	"HL_OPERATOR":   stOperator,
-	"HL_STRING":     stString,
-	"HL_VARIABLE":   stVariable,
-	"HL_COMMENT":    stComment,
-	"HL_PATH":       stPath,
-	"HL_OPTION":     stOption,
-	"HL_SUGGESTION": stGhost,
-	"MENU_SELECTED": stSelected,
-	"MENU_DIR":      stDir,
-	"SEARCH_MATCH":  stMatch,
-	"SEARCH_ACCENT": stAccent,
+	"HL_COMMAND":        stCommand,
+	"HL_ERROR":          stError,
+	"HL_OPERATOR":       stOperator,
+	"HL_STRING":         stString,
+	"HL_VARIABLE":       stVariable,
+	"HL_COMMENT":        stComment,
+	"HL_PATH":           stPath,
+	"HL_OPTION":         stOption,
+	"HL_SUGGESTION":     stGhost,
+	"MENU_SELECTED":     stSelected,
+	"MENU_DIR":          stDir,
+	"SEARCH_MATCH":      stMatch,
+	"SEARCH_ACCENT":     stAccent,
+	"HL_UNSET_VARIABLE": stUnset,
 }
 
 var defaultSGR = [stCount]string{
@@ -67,6 +69,7 @@ var defaultSGR = [stCount]string{
 	stMatch:    "1;36",
 	stAccent:   "35",
 	stBold:     "1",
+	stUnset:    "31",
 }
 
 // NewTheme builds the theme from PROMPTUS_* settings: SGR parameters per
@@ -101,6 +104,9 @@ type highlighter struct {
 	redirs    map[string]int  // cache of redirTarget
 	continued bool            // a continuation line: earlier lines are not known
 	cdpath    string          // $CDPATH
+	vars      func() []string // the shell's variables; nil: not checked
+	varSet    map[string]bool
+	mentioned map[string]bool // names in the buffer other than in expansions
 }
 
 func (h *highlighter) pathExists(w string) bool {
@@ -113,6 +119,42 @@ func (h *highlighter) pathExists(w string) bool {
 	_, err := os.Lstat(h.resolve(w))
 	h.paths[w] = err == nil
 	return err == nil
+}
+
+// unset reports whether $name expands to nothing because the variable is
+// not set. Names the line mentions otherwise (x=, for x, read x, local x)
+// count as set: the line may set them.
+func (h *highlighter) unset(name string) bool {
+	if h.vars == nil || h.mentioned[name] {
+		return false
+	}
+	if h.varSet == nil {
+		h.varSet = map[string]bool{}
+		for _, v := range h.vars() {
+			h.varSet[v] = true
+		}
+	}
+	return !h.varSet[name]
+}
+
+// mentions collects the names in buf that are not expansions.
+func mentions(buf []rune) map[string]bool {
+	m := map[string]bool{}
+	for i := 0; i < len(buf); {
+		if !isNameRune(buf[i]) || buf[i] >= '0' && buf[i] <= '9' {
+			i++
+			continue
+		}
+		j := i
+		for j < len(buf) && isNameRune(buf[j]) {
+			j++
+		}
+		if !(i > 0 && buf[i-1] == '$' || i > 1 && buf[i-1] == '{' && buf[i-2] == '$') {
+			m[string(buf[i:j])] = true
+		}
+		i = j
+	}
+	return m
 }
 
 // resolve is the path a literal word names, relative to cwd.
@@ -219,6 +261,16 @@ func isAssignment(w string) bool {
 		}
 	}
 	return true
+}
+
+// isName reports whether s is a shell variable name.
+func isName(s string) bool {
+	for i, r := range s {
+		if !isNameRune(r) || i == 0 && r >= '0' && r <= '9' {
+			return false
+		}
+	}
+	return s != ""
 }
 
 func isNameRune(r rune) bool {

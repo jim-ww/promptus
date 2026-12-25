@@ -70,6 +70,7 @@ Settings are shell variables. They take effect at the next prompt.
 | `PROMPTUS_HL_PATH` | `4` | |
 | `PROMPTUS_HL_OPTION` | `34` | |
 | `PROMPTUS_HL_SUGGESTION` | `90` | |
+| `PROMPTUS_HL_UNSET_VARIABLE` | `31` | |
 | `PROMPTUS_MENU_SELECTED` | `7` | |
 | `PROMPTUS_MENU_DIR` | `34` | |
 | `PROMPTUS_SEARCH_MATCH` | `1;36` | |
