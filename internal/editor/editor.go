@@ -234,7 +234,7 @@ func (e *Editor) Edit(sh Shell, prompt, line string, point int, key string) (str
 
 func (e *Editor) done(r result) (string, Outcome, string, error) {
 	if e.sh.Vi && r != resAccept {
-		defer e.tty.Write([]byte(cursorReset))
+		defer e.write(cursorReset)
 	}
 	switch r {
 	case resCancel:
@@ -242,7 +242,7 @@ func (e *Editor) done(r result) (string, Outcome, string, error) {
 		return "", Cancel, "", nil
 	case resEOF:
 		// leave the empty prompt; bash prints "exit" after it
-		e.tty.Write([]byte(up(e.cursorRow) + "\r" + e.content("").out.String() + "\x1b[J"))
+		e.write(e.toPrompt() + e.content("").out.String() + "\x1b[J")
 		return "", EOF, "", nil
 	}
 	ps0 := e.overlay()

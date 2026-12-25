@@ -119,8 +119,7 @@ func (e *Editor) content(ghost string) *layout {
 func (e *Editor) render() {
 	var out strings.Builder
 	out.WriteString("\x1b[?25l")
-	out.WriteString(up(e.cursorRow))
-	out.WriteString("\r")
+	out.WriteString(e.toPrompt())
 
 	l := e.content(e.ghost)
 	out.WriteString(l.out.String())
@@ -170,7 +169,7 @@ func (e *Editor) render() {
 	}
 	out.WriteString("\x1b[?25h")
 	e.cursorRow = row
-	e.tty.Write([]byte(out.String()))
+	e.write(out.String())
 }
 
 // finish clears everything from the prompt row down and leaves the cursor at
@@ -180,7 +179,7 @@ func (e *Editor) finish() {
 	if e.sh.Vi {
 		reset = cursorReset
 	}
-	e.tty.Write([]byte(up(e.cursorRow) + "\r\x1b[J" + reset))
+	e.write(e.toPrompt() + "\x1b[J" + reset)
 	e.cursorRow = 0
 }
 
@@ -188,7 +187,7 @@ func (e *Editor) finish() {
 // moves to the next row.
 func (e *Editor) cancelled() {
 	l := e.content("")
-	e.tty.Write([]byte(up(e.cursorRow) + "\r" + l.out.String() + "^C\x1b[K\r\n\x1b[J"))
+	e.write(e.toPrompt() + l.out.String() + "^C\x1b[K\r\n\x1b[J")
 	e.cursorRow = 0
 }
 
@@ -206,6 +205,21 @@ func (e *Editor) overlay() string {
 		s += "\r\n"
 	}
 	return s
+}
+
+// toPrompt moves the cursor to the start of the prompt row.
+func (e *Editor) toPrompt() string { return up(e.cursorRow) + "\r" }
+
+// clear clears the screen with seq; the prompt row is the top one.
+func (e *Editor) clear(seq string) {
+	e.write(seq)
+	e.cursorRow = 0
+}
+
+func (e *Editor) write(s string) {
+	if e.tty != nil {
+		e.tty.Write([]byte(s))
+	}
 }
 
 func up(n int) string {

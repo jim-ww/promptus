@@ -123,11 +123,7 @@ func (e *Editor) nsSearch(str string, dir int, pattern, fromPrompt bool) {
 }
 
 // bell rings the terminal bell, as readline's rl_ding.
-func (e *Editor) bell() {
-	if e.tty != nil {
-		e.tty.Write([]byte{'\a'})
-	}
-}
+func (e *Editor) bell() { e.write("\a") }
 
 func isSpace(r rune) bool { return r == ' ' || r == '\t' || r == '\n' }
 

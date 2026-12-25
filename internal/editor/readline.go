@@ -45,11 +45,7 @@ func addReadlineActions() {
 			}
 			return resNone
 		},
-		"clear-display": func(e *Editor) result {
-			e.tty.Write([]byte("\x1b[H\x1b[2J\x1b[3J"))
-			e.cursorRow = 0
-			return resNone
-		},
+		"clear-display":         func(e *Editor) result { e.clear("\x1b[H\x1b[2J\x1b[3J"); return resNone },
 		"overwrite-mode":        func(e *Editor) result { e.overwrite = !e.overwrite; return resNone },
 		"display-shell-version": (*Editor).displayShellVersion,
 		"re-read-init-file":     (*Editor).reReadInit,
@@ -691,7 +687,7 @@ func (e *Editor) displayShellVersion() result {
 		return resNone
 	}
 	e.finish()
-	e.tty.Write([]byte(e.content("").out.String() + "\x1b[0m\r\nGNU bash, version " + e.sh.Version + "\r\n"))
+	e.write(e.content("").out.String() + "\x1b[0m\r\nGNU bash, version " + e.sh.Version + "\r\n")
 	e.cursorRow = 0
 	return resNone
 }

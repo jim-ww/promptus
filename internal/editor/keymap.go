@@ -57,14 +57,10 @@ func init() {
 			}
 			return resNone
 		},
-		"upcase-word":     func(e *Editor) result { e.caseWord(unicode.ToUpper, unicode.ToUpper); return resNone },
-		"downcase-word":   func(e *Editor) result { e.caseWord(unicode.ToLower, unicode.ToLower); return resNone },
-		"capitalize-word": func(e *Editor) result { e.caseWord(unicode.ToUpper, unicode.ToLower); return resNone },
-		"clear-screen": func(e *Editor) result {
-			e.tty.Write([]byte("\x1b[H\x1b[2J"))
-			e.cursorRow = 0
-			return resNone
-		},
+		"upcase-word":                       func(e *Editor) result { e.caseWord(unicode.ToUpper, unicode.ToUpper); return resNone },
+		"downcase-word":                     func(e *Editor) result { e.caseWord(unicode.ToLower, unicode.ToLower); return resNone },
+		"capitalize-word":                   func(e *Editor) result { e.caseWord(unicode.ToUpper, unicode.ToLower); return resNone },
+		"clear-screen":                      func(e *Editor) result { e.clear("\x1b[H\x1b[2J"); return resNone },
 		"complete":                          func(e *Editor) result { e.complete(); return resNone },
 		"menu-complete":                     func(e *Editor) result { e.complete(); return resNone },
 		"previous-history":                  func(e *Editor) result { e.historyMove(1); return resNone },
