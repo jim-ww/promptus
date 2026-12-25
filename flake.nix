@@ -37,6 +37,17 @@
         };
       });
 
+      devShells = forAllSystems (pkgs: {
+        default = pkgs.mkShell {
+          packages = with pkgs; [
+            go
+            bashInteractive
+            tmux
+            goreleaser
+          ];
+        };
+      });
+
       homeManagerModules.default =
         {
           config,
