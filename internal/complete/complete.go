@@ -246,8 +246,55 @@ func vars(word string, src Source) []Candidate {
 	return out
 }
 
+// Suggest is the rest of the word at the end of line when exactly one file
+// or directory completes it, as fish suggests paths; "" otherwise. Words
+// with quotes, expansions or glob characters, options and command names
+// (without a slash) get none. Directory listings are kept in cache, up to
+// 5000 entries; larger directories get no suggestion.
+func Suggest(line []rune, cwd string, cache map[string][]os.DirEntry) string {
+	start := wordStart(line, len(line))
+	word := string(line[start:])
+	if word == "" || strings.HasPrefix(word, "-") || strings.ContainsAny(word, "'\"$`*?[{") ||
+		strings.Contains(word, "@") && !strings.Contains(word, "/") ||
+		strings.HasPrefix(word, "~") && !strings.Contains(word, "/") {
+		return ""
+	}
+	cmdPos, cmd := context(line, start)
+	if cmdPos && !strings.Contains(word, "/") {
+		return ""
+	}
+	read := func(dir string) ([]os.DirEntry, error) {
+		if ents, ok := cache[dir]; ok {
+			return ents, nil
+		}
+		f, err := os.Open(dir)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		ents, err := f.ReadDir(5001)
+		if len(ents) > 5000 {
+			ents = nil
+		}
+		cache[dir] = ents
+		return ents, err
+	}
+	cands := filesIn(unquote(word), cwd, cmd == "cd" || cmd == "pushd" || cmd == "rmdir", false, read)
+	if cmdPos {
+		cands = filter(cands, func(c Candidate) bool { return c.Dir || isExec(cwd, c) })
+	}
+	if len(cands) != 1 || !strings.HasPrefix(cands[0].Insert, word) {
+		return ""
+	}
+	return strings.TrimSuffix(cands[0].Insert[len(word):], " ")
+}
+
 // files completes word as a path relative to cwd.
 func files(word, cwd string, dirsOnly, ignoreCase bool) []Candidate {
+	return filesIn(word, cwd, dirsOnly, ignoreCase, os.ReadDir)
+}
+
+func filesIn(word, cwd string, dirsOnly, ignoreCase bool, readDir func(string) ([]os.DirEntry, error)) []Candidate {
 	dirPart, base := "", word
 	if i := strings.LastIndexByte(word, '/'); i >= 0 {
 		dirPart, base = word[:i+1], word[i+1:]
@@ -256,8 +303,8 @@ func files(word, cwd string, dirsOnly, ignoreCase bool) []Candidate {
 	if !filepath.IsAbs(dir) {
 		dir = filepath.Join(cwd, dir)
 	}
-	ents, err := os.ReadDir(dir)
-	if err != nil {
+	ents, err := readDir(dir)
+	if err != nil && len(ents) == 0 {
 		return nil
 	}
 	match := func(fold bool) []Candidate {

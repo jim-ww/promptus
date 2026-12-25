@@ -442,3 +442,15 @@ func TestViSearch(t *testing.T) {
 	s.keys("Enter")
 	s.waitFor("\none\n$")
 }
+
+func TestPathSuggestion(t *testing.T) {
+	s := start(t, opts{})
+	os.WriteFile(filepath.Join(s.Dir, "unique-name.txt"), []byte("contents\n"), 0o644)
+	s.typ("cat uni")
+	s.waitLast("$ cat unique-name.txt") // the rest in grey
+	if x, _ := s.cursor(); x != 9 {
+		t.Errorf("cursor at %d, want 9", x)
+	}
+	s.keys("Right", "Enter")
+	s.waitFor("\ncontents\n$")
+}

@@ -85,3 +85,43 @@ func TestCommonPrefix(t *testing.T) {
 		t.Errorf("single: got %q", got)
 	}
 }
+
+func TestSuggest(t *testing.T) {
+	dir := t.TempDir()
+	for _, d := range []string{"Documents", "Downloads", "sub/deep"} {
+		os.MkdirAll(filepath.Join(dir, d), 0o755)
+	}
+	for _, f := range []string{"README.md", "my file.txt", ".hidden", "sub/deep/x.go"} {
+		os.WriteFile(filepath.Join(dir, f), nil, 0o644)
+	}
+	os.WriteFile(filepath.Join(dir, "run.sh"), nil, 0o755)
+	for line, want := range map[string]string{
+		"ls Docu":       "ments/",
+		"ls D":          "", // two
+		"cat RE":        "ADME.md",
+		"cat README.md": "", // complete already
+		"cd Docu":       "ments/",
+		"cd RE":         "", // not a directory
+		"cat my":        `\ file.txt`,
+		"cat my\\ f":    "ile.txt",
+		"ls .hid":       "den",
+		"ls h":          "",
+		"ls sub/d":      "eep/",
+		"ls sub/deep/":  "x.go",
+		"./ru":          "n.sh",
+		"ru":            "", // a command name
+		"ls -":          "",
+		"ls 'Docu":      "",
+		"ls $HO":        "",
+		"ls Docu*":      "",
+		"echo x; ./ru":  "n.sh",
+		"ls Documents":  "/",
+		"ls nothing":    "",
+		"ls ":           "",
+		"grep x > READ": "ME.md",
+	} {
+		if got := Suggest([]rune(line), dir, map[string][]os.DirEntry{}); got != want {
+			t.Errorf("Suggest(%q) = %q, want %q", line, got, want)
+		}
+	}
+}

@@ -5,6 +5,7 @@ package editor
 
 import (
 	"bytes"
+	"os"
 	"regexp"
 	"strings"
 	"unicode"
@@ -107,6 +108,8 @@ type Editor struct {
 	histScan    int // position in history of the last match; 0: no older ones, -1: none yet
 	histIdx     int
 
+	dirCache map[string][]os.DirEntry // directory listings for path suggestions, per edit
+
 	// non-incremental search (nsearch.go)
 	ns       *nsearch
 	nsString string // the last search string, kept between lines
@@ -163,6 +166,7 @@ func (e *Editor) Edit(sh Shell, prompt, line string, point int, key string) (str
 	e.search = nil
 	e.histIdx = -1
 	e.ns, e.nsPos = nil, -1
+	e.dirCache = map[string][]os.DirEntry{}
 	e.vi = viState{}
 	e.undo = e.undo[:0]
 	e.inserted = false
@@ -626,6 +630,8 @@ func (e *Editor) suggest() {
 	}
 	if s, ok := e.hist.Suggest(string(e.buf), e.sh.Cwd); ok {
 		e.ghost = s[len(string(e.buf)):]
+	} else if e.dirCache != nil {
+		e.ghost = complete.Suggest(e.buf, e.sh.Cwd, e.dirCache)
 	}
 }
 
