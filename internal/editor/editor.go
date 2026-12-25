@@ -427,17 +427,26 @@ func (e *Editor) run1(name string, k Key) result {
 
 // runMacro reads a macro's text as keys.
 func (e *Editor) runMacro(text string) result {
-	if e.macroDepth > 8 { // a macro that runs itself
-		return resNone
-	}
-	e.macroDepth++
-	defer func() { e.macroDepth-- }()
+	var keys []Key
 	src := &bytesSource{b: []byte(text)}
 	for len(src.b) > 0 {
 		k, err := decodeKey(src)
 		if err != nil {
 			break
 		}
+		keys = append(keys, k)
+	}
+	return e.replay(keys)
+}
+
+// replay dispatches keys of a macro, a keyboard macro or a vi redo.
+func (e *Editor) replay(keys []Key) result {
+	if e.macroDepth > 8 { // a macro that runs itself
+		return resNone
+	}
+	e.macroDepth++
+	defer func() { e.macroDepth-- }()
+	for _, k := range append([]Key{}, keys...) {
 		if r := e.dispatch(k); r != resNone {
 			return r
 		}
@@ -504,12 +513,9 @@ func (e *Editor) editAndExecute() result {
 	if e.sh.EditCommand == nil {
 		return resNone
 	}
-	e.menu, e.search = nil, nil
-	e.finish()
-	e.tty.Restore()
-	text, ok := e.sh.EditCommand(string(e.buf), e.sh.Vi)
-	e.tty.Raw()
-	e.cols, e.rows = e.tty.Size()
+	var text string
+	var ok bool
+	e.suspend(func() { text, ok = e.sh.EditCommand(string(e.buf), e.sh.Vi) })
 	if !ok {
 		text = ""
 	}
@@ -564,14 +570,22 @@ func (e *Editor) dropTerminalReply() {
 // terminal mode, then the line is redrawn with what it left in
 // READLINE_LINE and READLINE_POINT.
 func (e *Editor) runWidget(i int) {
+	var line string
+	var point int
+	e.suspend(func() { line, point = e.sh.RunWidget(i, string(e.buf), e.pos) })
+	e.buf = []rune(line)
+	e.pos = min(max(point, 0), len(e.buf))
+}
+
+// suspend leaves the line and gives bash the terminal in its own mode
+// while f runs.
+func (e *Editor) suspend(f func()) {
 	e.menu, e.search = nil, nil
 	e.finish()
 	e.tty.Restore()
-	line, point := e.sh.RunWidget(i, string(e.buf), e.pos)
+	f()
 	e.tty.Raw()
 	e.cols, e.rows = e.tty.Size()
-	e.buf = []rune(line)
-	e.pos = min(max(point, 0), len(e.buf))
 }
 
 // kill removes buf[i:j] into the kill ring.
@@ -671,32 +685,8 @@ func (e *Editor) historyMove(dir int) {
 	e.pos = len(e.buf)
 }
 
-// complete runs the command's programmable completion if it has one (as
-// bash does), else the built-in completers.
-func (e *Editor) complete() {
-	start, cands, ok := e.programmable()
-	if !ok {
-		start, cands = complete.Complete(e.buf, e.pos, complete.Source{
-			Cwd:        e.sh.Cwd,
-			Commands:   e.sh.Commands,
-			Vars:       e.sh.Vars,
-			AutoCD:     e.sh.AutoCD,
-			IgnoreCase: e.sh.IgnoreCase,
-			Compgen:    e.sh.Compgen,
-		})
-	}
-	switch len(cands) {
-	case 0:
-		return
-	case 1:
-		e.replace(start, e.pos, []rune(cands[0].Insert))
-		return
-	}
-	if p := []rune(complete.CommonPrefix(cands)); len(p) > e.pos-start {
-		e.replace(start, e.pos, p)
-	}
-	e.menu = &menu{cands: cands, start: start, end: e.pos, orig: append([]rune{}, e.buf[start:e.pos]...), sel: -1}
-}
+// complete inserts the candidates Tab offers.
+func (e *Editor) complete() { e.applyCompletions(e.completions()) }
 
 func (e *Editor) programmable() (int, []complete.Candidate, bool) {
 	if e.sh.Programmable == nil {

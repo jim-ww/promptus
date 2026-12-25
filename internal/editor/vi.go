@@ -380,7 +380,7 @@ func viOperator(name string) rune {
 // viRedo repeats the last change (vi-redo), with a new count if given.
 func (e *Editor) viRedo(explicit bool, n int) result {
 	keys := e.vi.lastChange
-	if len(keys) == 0 || e.macroDepth > 8 {
+	if len(keys) == 0 {
 		return resNone
 	}
 	e.vi.count = 0
@@ -395,12 +395,8 @@ func (e *Editor) viRedo(explicit bool, n int) result {
 		}
 		keys = append(cnt, keys[i:]...)
 	}
-	e.macroDepth++
-	defer func() { e.macroDepth-- }()
-	for _, k := range append([]Key{}, keys...) {
-		if r := e.dispatch(k); r != resNone {
-			return r
-		}
+	if r := e.replay(keys); r != resNone {
+		return r
 	}
 	if !e.vi.normal { // the change ended in insert mode: leave it, as Esc did
 		e.viEnterNormal()

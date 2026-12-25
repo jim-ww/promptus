@@ -527,19 +527,7 @@ func (e *Editor) endKbdMacro() result {
 	return resNone
 }
 
-func (e *Editor) callKbdMacro() result {
-	if e.macroDepth > 8 {
-		return resNone
-	}
-	e.macroDepth++
-	defer func() { e.macroDepth-- }()
-	for _, k := range append([]Key{}, e.kbdMacro...) {
-		if r := e.dispatch(k); r != resNone {
-			return r
-		}
-	}
-	return resNone
-}
+func (e *Editor) callKbdMacro() result { return e.replay(e.kbdMacro) }
 
 // completions returns the candidates Tab would offer.
 func (e *Editor) completions() (int, []complete.Candidate) {
@@ -597,15 +585,21 @@ func (e *Editor) applyCompletions(start int, cands []complete.Candidate) {
 
 func (e *Editor) insertCompletions() result {
 	start, cands := e.completions()
+	e.insertAll(start, cands, " ")
+	return resNone
+}
+
+// insertAll replaces the word with all candidates, without the trailing
+// characters in cut.
+func (e *Editor) insertAll(start int, cands []complete.Candidate, cut string) {
 	if len(cands) == 0 {
-		return resNone
+		return
 	}
-	var parts []string
-	for _, c := range cands {
-		parts = append(parts, strings.TrimRight(c.Insert, " "))
+	parts := make([]string, len(cands))
+	for i, c := range cands {
+		parts[i] = strings.TrimRight(c.Insert, cut)
 	}
 	e.replace(start, e.pos, []rune(strings.Join(parts, " ")+" "))
-	return resNone
 }
 
 // completeIntoBraces inserts the candidates as a brace expansion: the
@@ -662,14 +656,7 @@ func (e *Editor) completeHistoryWords() result {
 // globExpandWord replaces the word with the files its pattern matches.
 func (e *Editor) globExpandWord() result {
 	start, cands := complete.Forced(e.buf, e.pos, e.source(), "glob-expand")
-	if len(cands) == 0 {
-		return resNone
-	}
-	var parts []string
-	for _, c := range cands {
-		parts = append(parts, strings.TrimRight(c.Insert, " /"))
-	}
-	e.replace(start, e.pos, []rune(strings.Join(parts, " ")+" "))
+	e.insertAll(start, cands, " /")
 	return resNone
 }
 
