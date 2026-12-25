@@ -424,9 +424,8 @@ func (e *Editor) viMotion(r, ch rune) {
 		return
 	}
 	if v.op != 0 {
-		// cw on a word changes to its end, like ce
-		if v.op == 'c' && (r == 'w' || r == 'W') && e.pos < len(e.buf) && !unicode.IsSpace(e.buf[e.pos]) {
-			target, inclusive, _ = e.viTarget(r+('e'-'w'), 0, n)
+		if v.op == 'c' && (r == 'w' || r == 'W') {
+			target = cwEnd(e.buf, e.pos, target)
 		}
 		start, end := min(e.pos, target), max(e.pos, target)
 		if inclusive {
@@ -439,6 +438,25 @@ func (e *Editor) viMotion(r, ch rune) {
 	e.pos = target
 	e.clampNormal()
 	v.count = 0
+}
+
+// cwEnd is where cw and cW stop, given where w or W would move: the end of
+// the word, not the blanks after it, and at least one character
+// (vi_mode.c _rl_vi_domove_motion_cleanup).
+func cwEnd(b []rune, start, t int) int {
+	if t > start && t < len(b) && !isSpace(b[t]) {
+		t--
+	}
+	for t > start && t < len(b) && isSpace(b[t]) {
+		t--
+	}
+	if t == start {
+		return min(start+1, len(b))
+	}
+	if t < len(b)-1 && !isSpace(b[t]) {
+		t++
+	}
+	return t
 }
 
 func (e *Editor) viTarget(r, ch rune, n int) (target int, inclusive, ok bool) {

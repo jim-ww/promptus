@@ -80,7 +80,13 @@ func TestVi(t *testing.T) {
 		{"ab", 2, "<esc>.", "ab", 1},              // nothing to redo
 		{"a b c d", 7, "<esc>0dw2.", "d", 0},      // redo a counted change
 		{"one two", 7, "<esc>0dfz", "one two", 0}, // failed motion
-		{"a.b", 3, "<esc>0dfz;x", ".b", 0},        // ; without a search
+		{"a.b", 3, "<esc>0dfz;x", ".b", 0},
+		{"one two", 7, "<esc>0cwX<esc>.", "X two", 0}, // cw on a one-letter word
+		{"a  b", 4, "<esc>0lcwX<esc>", "aX b", 1},     // cw on blanks changes one
+		{"ab cd", 5, "<esc>0lcwX<esc>", "aX cd", 1},   // from inside a word
+		{"one two", 7, "<esc>0wcwX<esc>", "one X", 4}, // at the end of the line
+		{"a b c", 5, "<esc>0c2wX<esc>", "X c", 0},     // with a count
+		{"a.b c", 5, "<esc>0cWX<esc>", "X c", 0},      // ; without a search
 	}
 	for _, tt := range tests {
 		e := &Editor{sh: Shell{Vi: true}, buf: []rune(tt.start), pos: tt.pos}
