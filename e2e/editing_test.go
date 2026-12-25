@@ -383,10 +383,10 @@ func TestBindAfterInit(t *testing.T) {
 }
 
 func TestDebugTrapKeptAfterCtrlC(t *testing.T) {
-	s := start(t, opts{after: `trap ': dbg' DEBUG`})
+	s := start(t, opts{after: `trap '[[ $BASH_COMMAND == echo* ]] && printf "dbg %s\n" "$BASH_COMMAND"' DEBUG`})
 	s.typ("abc")
 	s.keys("C-c")
-	s.typ("trap -p DEBUG")
+	s.typ("echo x")
 	s.keys("Enter")
-	s.waitFor("\ntrap -- ': dbg' DEBUG\n$")
+	s.waitFor("\ndbg echo x\nx\n$")
 }

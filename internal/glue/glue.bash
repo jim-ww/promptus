@@ -116,7 +116,7 @@ __promptus_hook_prompt() {
 	for e in ${PROMPT_COMMAND[@]+"${PROMPT_COMMAND[@]}"}; do
 		[[ $e == __promptus_precmd ]] || a+=("$e")
 	done
-	if ((__promptus_compgen_v)) && [[ ${a[0]-} != "$__promptus_pre"* ]]; then
+	if [[ ${a[0]-} != "$__promptus_pre"* ]]; then
 		if ((${#a[@]})); then
 			a[0]="$__promptus_pre; ${a[0]}"
 		else
@@ -323,7 +323,7 @@ __promptus_edit() { # key lastarg
 	local st=$?
 	((__promptus_disabled)) && return
 	local kind len arg body out
-	[[ ${PROMPT_COMMAND[*]: -1} == __promptus_precmd ]] && { ((!__promptus_compgen_v)) || [[ ${PROMPT_COMMAND[0]} == "$__promptus_pre"* ]]; } ||
+	[[ ${PROMPT_COMMAND[*]: -1} == __promptus_precmd && ${PROMPT_COMMAND[0]} == "$__promptus_pre"* ]] ||
 		__promptus_hook_prompt
 	__promptus_expand_prompt
 	# writing to a dead editor would kill bash with SIGPIPE
@@ -417,6 +417,20 @@ __promptus_edit() { # key lastarg
 }
 
 __promptus_status() { return "$__promptus_st"; }
+
+# bash 5.2 and older: the user's DEBUG trap (trap -p output in
+# __promptus_t) runs from a wrapper that skips promptus' commands, the
+# widget's and PROMPT_COMMAND's. The wrapper keeps $_, $BASH_COMMAND and
+# the return status (extdebug).
+__promptus_wrap_debug() {
+	if [[ $__promptus_t && $__promptus_t != *'eval "$__promptus_ua"'* ]]; then
+		local -a w
+		eval "w=($__promptus_t)"
+		__promptus_ua=${w[2]}
+		trap '[[ $BASH_COMMAND == __promptus_* ]] || eval "$__promptus_ua"' DEBUG
+	fi
+	return "$__promptus_st"
+}
 
 # expanded in PS0: after bash read a command, before it runs
 __promptus_restore_debug() {
@@ -564,8 +578,14 @@ __promptus_init() {
 	# PROMPT_COMMAND (timers stopped there). A prefix of the first entry, at
 	# top level (inside a function ${ } and $() do not see the DEBUG trap),
 	# keeping $? for the user's entries. Saves only a set trap: it may run
-	# twice, and a prompt left by Ctrl-C does not run PS0.
-	__promptus_pre='__promptus_st=$? __promptus_t=${ trap -p DEBUG; }; [[ $__promptus_t ]] && { __promptus_debug=$__promptus_t; trap - DEBUG; }; __promptus_status'
+	# twice, and a prompt left by Ctrl-C does not run PS0. Older bash: the
+	# trap is wrapped instead (__promptus_wrap_debug); $() sees the trap at
+	# top level only.
+	if ((__promptus_compgen_v)); then
+		__promptus_pre='__promptus_st=$? __promptus_t=${ trap -p DEBUG; }; [[ $__promptus_t ]] && { __promptus_debug=$__promptus_t; trap - DEBUG; }; __promptus_status'
+	else
+		__promptus_pre='__promptus_st=$? __promptus_t=$(trap -p DEBUG) __promptus_wrap_debug'
+	fi
 	__promptus_hook_prompt
 	PS0='${__promptus_ps0}'$PS0
 	# bash 5.3 runs ${ ...; } in prompts in the current shell

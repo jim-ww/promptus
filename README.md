@@ -9,8 +9,7 @@ Bash still parses and runs every command, so scripts, aliases, traps and
 Completion uses bash's own completion scripts (bash-completion is loaded if
 installed), and key bindings come from your inputrc and `bind` commands.
 
-Requires bash 5.1 or later on Linux. With bash 5.3, a DEBUG trap no longer
-runs while you type.
+Requires bash 5.1 or later on Linux (tested with 5.2 and 5.3).
 
 ## Install
 
