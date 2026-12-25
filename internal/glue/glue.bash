@@ -84,12 +84,10 @@ __promptus_precmd() {
 # re-read-init-file, run outside of readline: bash reads the inputrc, then
 # promptus' keys are bound again
 __promptus_reread() {
-	local f=${INPUTRC:-~/.inputrc} km
+	local f=${INPUTRC:-~/.inputrc}
 	[[ ${INPUTRC-} || -e $f ]] || f=/etc/inputrc
 	bind -f "$f" 2>/dev/null
-	for km in emacs vi-insert; do
-		bind -m "$km" -f "$__promptus_keysfile"
-	done
+	__promptus_bind -f "$__promptus_keysfile"
 }
 
 # readline's keymaps and variables, as the editor reads them
@@ -106,19 +104,41 @@ __promptus_dump_keymaps() {
 	echo '#promptus end'
 }
 
-# macros bound since init start the editor too
-__promptus_new_macros() {
-	local km l m n=${#__promptus_macros[@]}
+# adds the user's macros to __promptus_macros (keymap \x1f bind -s line);
+# promptus' own and those it rebound are left out
+__promptus_read_macros() {
+	local km l m
 	for km in emacs vi-insert; do
 		__promptus_capture l bind -m "$km" -s
 		while IFS= read -r m; do
 			[[ $m == '"'* && $m != *'\C-x\C-_'* ]] && __promptus_macros+=("$km"$'\x1f'"$m")
 		done <<<"$l"
 	done
-	((${#__promptus_macros[@]} > n)) || return
-	__promptus_bind_macros "$n"
+}
+
+__promptus_send_macros() {
 	__promptus_join $'\n' "${__promptus_macros[@]}"
 	__promptus_send macros "" "$__promptus_joined"
+}
+
+# macros bound since init start the editor too
+__promptus_new_macros() {
+	local n=${#__promptus_macros[@]}
+	__promptus_read_macros
+	((${#__promptus_macros[@]} > n)) || return
+	__promptus_bind_macros "$n"
+	__promptus_send_macros
+}
+
+# bind in both editing keymaps
+__promptus_bind() {
+	bind -m emacs "$@"
+	bind -m vi-insert "$@"
+}
+
+# the PROMPT_COMMAND entries are in place
+__promptus_hooked() {
+	[[ ${PROMPT_COMMAND[*]: -1} == __promptus_precmd && ${PROMPT_COMMAND[0]} == "$__promptus_pre"* ]]
 }
 
 # PROMPT_COMMAND entries: the DEBUG trap prefix on the first (bash 5.3),
@@ -342,8 +362,7 @@ __promptus_edit() { # key lastarg
 	local st=$?
 	((__promptus_disabled)) && return
 	local kind len arg body out
-	[[ ${PROMPT_COMMAND[*]: -1} == __promptus_precmd && ${PROMPT_COMMAND[0]} == "$__promptus_pre"* ]] ||
-		__promptus_hook_prompt
+	__promptus_hooked || __promptus_hook_prompt
 	__promptus_expand_prompt
 	# writing to a dead editor would kill bash with SIGPIPE
 	if ! kill -0 "$__promptus_pid" 2>/dev/null; then
@@ -357,8 +376,7 @@ __promptus_edit() { # key lastarg
 		reread) __promptus_rebind=2 ;;
 		next)
 			__promptus_next_line=$body
-			bind -m emacs -x '"\C-x\C-_n": __promptus_next "$_"'
-			bind -m vi-insert -x '"\C-x\C-_n": __promptus_next "$_"'
+			__promptus_bind -x '"\C-x\C-_n": __promptus_next "$_"'
 			;;
 		accept)
 			[[ $body =~ (^|[[:space:]\;\&\|\(\{])(bind|source|\.)[[:space:]] ]] && __promptus_rebind=1
@@ -461,8 +479,7 @@ __promptus_restore_debug() {
 
 # operate-and-get-next: the line the editor left for the next prompt
 __promptus_next() {
-	bind -m emacs '"\C-x\C-_n": set-mark'
-	bind -m vi-insert '"\C-x\C-_n": set-mark'
+	__promptus_bind '"\C-x\C-_n": set-mark'
 	[[ ${__promptus_next_line+set} ]] || return
 	READLINE_LINE=$__promptus_next_line
 	READLINE_POINT=${#READLINE_LINE}
@@ -476,8 +493,7 @@ __promptus_next() {
 # the next __promptus_precmd.
 __promptus_disable() {
 	__promptus_disabled=1
-	bind -m emacs '"\C-x\C-_a": redraw-current-line'
-	bind -m vi-insert '"\C-x\C-_a": redraw-current-line'
+	__promptus_bind '"\C-x\C-_a": redraw-current-line'
 	__promptus_ps0=
 	{ exec {__promptus_out}>&- {__promptus_in}<&-; } 2>/dev/null
 }
@@ -493,9 +509,8 @@ __promptus_unbind() {
 		bind -m "$km" '"\e[B": next-history'
 		bind -m "$km" '"\eOB": next-history'
 		bind -m "$km" '"\t": complete'
+		bind -m "$km" '"\C-r": reverse-search-history'
 	done
-	bind -m emacs '"\C-r": reverse-search-history'
-	bind -m vi-insert '"\C-r": reverse-search-history'
 	for m in "${__promptus_macros[@]}"; do
 		bind -m "${m%%$'\x1f'*}" "${m#*$'\x1f'}"
 	done
@@ -564,7 +579,7 @@ promptus() {
 	fi
 	kill -0 "$__promptus_pid" 2>/dev/null && ((!__promptus_disabled))
 	__promptus_check $((!$?)) "editor running (pid $__promptus_pid)"
-	[[ ${PROMPT_COMMAND[*]: -1} == __promptus_precmd && ${PROMPT_COMMAND[0]} == "$__promptus_pre"* ]]
+	__promptus_hooked
 	__promptus_check $((!$?)) "PROMPT_COMMAND hooks (restored at the next edit if not)"
 	[[ $PS0 == *__promptus_ps0* ]]
 	__promptus_check $((!$?)) "PS0 hook"
@@ -582,22 +597,20 @@ __promptus_init() {
 	[[ $- == *i* && -t 0 && -t 1 ]] || return 0
 	((BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 1))) || return 0
 
-	# readline state before ours exists: the user's bind -x widgets and
-	# macros
-	if ((BASH_VERSINFO[0] > 5 || BASH_VERSINFO[1] >= 3)); then
+	# bash 5.3: compgen -V, and ${ } runs in the current shell
+	__promptus_compgen_v=0
+	((BASH_VERSINFO[0] > 5 || BASH_VERSINFO[1] >= 3)) && __promptus_compgen_v=1
+	if ((__promptus_compgen_v)); then
 		eval '__promptus_capture() { local -n __c=$1; shift; __c=${ "$@" 2>/dev/null; }; }' # no fork
 	else
 		__promptus_capture() { local -n __c=$1; shift; __c=$("$@" 2>/dev/null); }
 	fi
+	# readline state before ours exists: the user's bind -x widgets and
+	# macros
 	__promptus_widget_lines=() __promptus_macros=()
-	local __l __x __m __km
+	local __x
 	__promptus_capture __x bind -X
-	for __km in emacs vi-insert; do
-		__promptus_capture __l bind -m "$__km" -s
-		while IFS= read -r __m; do
-			[[ $__m == '"'* ]] && __promptus_macros+=("$__km"$'\x1f'"$__m")
-		done <<<"$__l"
-	done
+	__promptus_read_macros
 
 	# job control off while starting: the editor must be in bash's process
 	# group to read the terminal
@@ -620,14 +633,11 @@ __promptus_init() {
 
 	__promptus_send histfile "${HISTTIMEFORMAT+1}" "${HISTFILE-}"
 	__promptus_set_widgets "$__x"
-	__promptus_join $'\n' "${__promptus_macros[@]}"
-	__promptus_send macros "" "$__promptus_joined"
+	__promptus_send_macros
 	__promptus_send keymapfile "" "$kmfile"
 	__promptus_send version "" "$BASH_VERSION ($MACHTYPE)"
 
 	__promptus_disabled=0 __promptus_cancelled=0 __promptus_cont=0 __promptus_rebind=0
-	__promptus_compgen_v=0
-	((BASH_VERSINFO[0] > 5 || BASH_VERSINFO[1] >= 3)) && __promptus_compgen_v=1
 	[[ ${PROMPTUS_AUTOCD-1} == 1 ]] && shopt -s autocd
 	# bash 5.3: the user's DEBUG trap is off from the start of PROMPT_COMMAND
 	# until PS0 restores it before the command runs, so it does not run for
@@ -650,15 +660,12 @@ __promptus_init() {
 
 	__promptus_bind_macros
 	__promptus_keys=(@KEYS@) __promptus_keysfile=@KEYS_FILE@
-	local km
-	for km in emacs vi-insert; do
-		bind -m "$km" -x '"\C-x\C-_e": __promptus_edit "" "$_"'
-		bind -m "$km" -x '"\C-x\C-_U": __promptus_edit up "$_"'
-		bind -m "$km" -x '"\C-x\C-_D": __promptus_edit down "$_"'
-		bind -m "$km" -x '"\C-x\C-_T": __promptus_edit tab "$_"'
-		bind -m "$km" -x '"\C-x\C-_R": __promptus_edit C-r "$_"'
-		bind -m "$km" -f @KEYS_FILE@
-	done
+	__promptus_bind -x '"\C-x\C-_e": __promptus_edit "" "$_"'
+	__promptus_bind -x '"\C-x\C-_U": __promptus_edit up "$_"'
+	__promptus_bind -x '"\C-x\C-_D": __promptus_edit down "$_"'
+	__promptus_bind -x '"\C-x\C-_T": __promptus_edit tab "$_"'
+	__promptus_bind -x '"\C-x\C-_R": __promptus_edit C-r "$_"'
+	__promptus_bind -f @KEYS_FILE@
 	__promptus_bind_widgets
 	__promptus_capture __promptus_bindx bind -X
 }
