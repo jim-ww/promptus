@@ -390,3 +390,19 @@ func TestDebugTrapKeptAfterCtrlC(t *testing.T) {
 	s.keys("Enter")
 	s.waitFor("\ndbg echo x\nx\n$")
 }
+
+func TestReReadInitFile(t *testing.T) {
+	s := start(t, opts{before: `export INPUTRC=$HOME/rc; : >"$INPUTRC"`})
+	s.typ(`echo '"\C-t": beginning-of-line' >"$INPUTRC"`)
+	s.keys("Enter")
+	s.typ("cho x")
+	s.keys("C-x", "C-r", "C-t")
+	s.typ("e")
+	s.keys("Enter")
+	s.waitFor("\nx\n$")
+	s.typ("cho y") // bash read it too
+	s.keys("C-t")
+	s.typ("e")
+	s.keys("Enter")
+	s.waitFor("\ny\n$")
+}

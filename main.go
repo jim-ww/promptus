@@ -204,6 +204,7 @@ func (s *session) edit(m proto.Msg) error {
 		EditCommand: s.editCommand,
 		HistExpand:  s.histExpand,
 		Version:     s.version,
+		ReReadInit:  s.reReadInit,
 
 		Theme:       editor.NewTheme(s.config),
 		Autosuggest: s.config["AUTOSUGGEST"] != "0",
@@ -335,6 +336,19 @@ func (s *session) readKeymaps() {
 	vicmd, rest, _ := strings.Cut(rest, "#promptus vars\n")
 	s.rlvars, _, _ = strings.Cut(rest, "#promptus end\n")
 	s.keymaps["emacs"], s.keymaps["vi-insert"], s.keymaps["vi-command"] = emacs, vi, vicmd
+}
+
+// reReadInit applies the inputrc to the current bindings, and asks the
+// glue to have bash read it too (at the next prompt).
+func (s *session) reReadInit(vi bool) {
+	rc := s.inputrc[vi]
+	if rc == nil {
+		return
+	}
+	for k, v := range editor.LoadInputrc(vi).Bindings {
+		rc.Bindings[k] = v
+	}
+	s.conn.Send("reread", "")
 }
 
 // mergeKeymaps adds the bindings and variables of a later snapshot (same

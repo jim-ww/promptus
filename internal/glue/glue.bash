@@ -70,6 +70,7 @@ __promptus_precmd() {
 		[[ $x == "$__promptus_bindx" ]] || __promptus_set_widgets "$x"
 		# the command may have changed key bindings (bind, or a sourced file)
 		if ((__promptus_rebind)); then
+			((__promptus_rebind == 2)) && __promptus_reread
 			__promptus_rebind=0
 			__promptus_new_macros
 			__promptus_capture x __promptus_dump_keymaps
@@ -77,6 +78,17 @@ __promptus_precmd() {
 		fi
 	fi
 	return "$st"
+}
+
+# re-read-init-file, run outside of readline: bash reads the inputrc, then
+# promptus' keys are bound again
+__promptus_reread() {
+	local f=${INPUTRC:-~/.inputrc} km
+	[[ ${INPUTRC-} || -e $f ]] || f=/etc/inputrc
+	bind -f "$f" 2>/dev/null
+	for km in emacs vi-insert; do
+		bind -m "$km" -f "$__promptus_keysfile"
+	done
 }
 
 # readline's keymaps and variables, as the editor reads them
@@ -335,6 +347,7 @@ __promptus_edit() { # key lastarg
 	while __promptus_recv; do
 		case $kind in
 		ps0) __promptus_ps0=$body ;;
+		reread) __promptus_rebind=2 ;;
 		next)
 			__promptus_next_line=$body
 			bind -m emacs -x '"\C-x\C-_n": __promptus_next "$_"'
@@ -592,7 +605,7 @@ __promptus_init() {
 	((__promptus_compgen_v)) && PS0='${ __promptus_restore_debug; }'$PS0
 
 	__promptus_bind_macros
-	__promptus_keys=(@KEYS@)
+	__promptus_keys=(@KEYS@) __promptus_keysfile=@KEYS_FILE@
 	local km
 	for km in emacs vi-insert; do
 		bind -m "$km" -x '"\C-x\C-_e": __promptus_edit "" "$_"'

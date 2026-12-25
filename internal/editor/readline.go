@@ -52,6 +52,7 @@ func addReadlineActions() {
 		},
 		"overwrite-mode":        func(e *Editor) result { e.overwrite = !e.overwrite; return resNone },
 		"display-shell-version": (*Editor).displayShellVersion,
+		"re-read-init-file":     (*Editor).reReadInit,
 		"tilde-expand":          (*Editor).tildeExpand,
 		"operate-and-get-next":  (*Editor).operateAndGetNext,
 		"start-kbd-macro":       func(e *Editor) result { e.recording, e.recorded = true, nil; return resNone },
@@ -677,6 +678,19 @@ func (e *Editor) historyExpand() {
 		e.buf = []rune(out)
 		e.pos = len(e.buf)
 	}
+}
+
+// reReadInit applies the inputrc again, on top of the current bindings, as
+// readline's re-read-init-file does.
+func (e *Editor) reReadInit() result {
+	if e.sh.ReReadInit == nil {
+		return resNone
+	}
+	e.sh.ReReadInit(e.sh.Vi)
+	for seq := range e.sh.Bindings {
+		e.addPrefixes(seq)
+	}
+	return resNone
 }
 
 // displayShellVersion prints bash's version under the line, which stays,

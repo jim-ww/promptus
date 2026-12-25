@@ -41,6 +41,8 @@ type Shell struct {
 	// HistExpand performs bash's history expansion on a line (history -p)
 	HistExpand func(line string) (string, bool)
 	Version    string // $BASH_VERSION ($MACHTYPE)
+	// ReReadInit reads the inputrc again into Bindings (re-read-init-file)
+	ReReadInit func(vi bool)
 
 	// programmable completion (bash `complete` specs), run in bash
 	WordBreaks   string
