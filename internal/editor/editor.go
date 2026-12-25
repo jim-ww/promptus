@@ -110,6 +110,9 @@ type snapshot struct {
 }
 
 func New(t *tty.TTY, h *history.History) *Editor {
+	if b := t.Erase(); b != 0 {
+		eraseByte = b
+	}
 	return &Editor{tty: t, hist: h}
 }
 
@@ -173,6 +176,9 @@ func (e *Editor) Edit(sh Shell, prompt, line string, point int, key string) (str
 
 	if err := e.tty.Raw(); err != nil {
 		return line, Accept, "", err
+	}
+	if b := e.tty.Erase(); b != 0 {
+		eraseByte = b
 	}
 	defer e.tty.Restore()
 	if key == "" {

@@ -30,6 +30,9 @@ func Open() (*TTY, error) {
 		return nil, err
 	}
 	t := &TTY{f: f, fd: int(f.Fd())}
+	if cur, err := unix.IoctlGetTermios(t.fd, unix.TCGETS); err == nil {
+		t.erase = cur.Cc[unix.VERASE]
+	}
 	if err := unix.Pipe2(t.wake[:], unix.O_NONBLOCK|unix.O_CLOEXEC); err != nil {
 		return nil, err
 	}

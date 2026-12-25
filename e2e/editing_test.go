@@ -344,3 +344,12 @@ func TestDisplayShellVersion(t *testing.T) {
 	s.keys("Enter")
 	s.waitFor("\nx\n$")
 }
+
+func TestBackspaceWithCtrlHBinding(t *testing.T) {
+	s := start(t, opts{before: `bind '"\C-h": backward-kill-word'`})
+	s.typ("echo one two")
+	s.keys("BSpace")
+	s.waitLast("$ echo one tw")
+	s.keys("C-h")
+	s.waitLast("$ echo one")
+}

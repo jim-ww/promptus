@@ -25,9 +25,13 @@ func FromBash(keymap, vars string, vi bool) Inputrc {
 		if !ok || strings.HasPrefix(fn, "\x00\x18\x1f") {
 			continue // promptus' own macros (\C-x\C-_...)
 		}
-		if name := SeqName(key); name != "" {
-			rc.Bindings[name] = fn
+		name := SeqName(key)
+		// readline's default for the other backspace byte; Ctrl+Backspace
+		// deletes a word unless the user bound it
+		if name == "" || name == "C-backspace" && fn == "backward-delete-char" {
+			continue
 		}
+		rc.Bindings[name] = fn
 	}
 	for _, line := range strings.Split(vars, "\n") {
 		if f := strings.Fields(line); len(f) == 3 && f[0] == "set" && f[1] == "completion-ignore-case" {

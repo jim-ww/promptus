@@ -17,6 +17,19 @@ type Key struct {
 
 func lastByte(k Key) byte { return k.raw }
 
+// eraseByte is the tty's erase character (VERASE): what Backspace sends.
+var eraseByte byte = 0x7f
+
+// eraseKey names the backspace byte that is not the erase character
+// Ctrl+Backspace, which it is in most terminals; for typed keys and for key
+// sequences in bindings alike.
+func eraseKey(k Key) Key {
+	if k.Name == "backspace" && lastByte(k) != eraseByte {
+		k.Name = "C-backspace"
+	}
+	return k
+}
+
 // String names the key for bindings; the space key is SPC, so key sequences
 // can be named with space-separated key names.
 func (k Key) String() string {
@@ -41,8 +54,8 @@ func readKey(t *tty.TTY) (Key, error) {
 	k, err := decodeKey(t)
 	// Backspace sends the erase character; the other of ^? and ^H is
 	// Ctrl+Backspace in most terminals
-	if err == nil && k.Name == "backspace" && t.Erase() != 0 && lastByte(k) != t.Erase() {
-		k.Name = "C-backspace"
+	if err == nil {
+		k = eraseKey(k)
 	}
 	if errors.Is(err, tty.ErrResize) {
 		return Key{Name: "resize"}, nil
@@ -210,7 +223,7 @@ func KeysFromSeq(seq string) []Key {
 		if err != nil {
 			return nil
 		}
-		ks = append(ks, k)
+		ks = append(ks, eraseKey(k))
 	}
 	return ks
 }
