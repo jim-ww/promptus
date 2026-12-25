@@ -74,6 +74,7 @@ func TestReadlineFunctions(t *testing.T) {
 		{"kbd macro", "", nil, "<C-x>(ab<C-x>)<C-x>e", "abab", -1},
 		{"beginning and end of history", "now", []string{"first", "second"}, "<M-<>", "first", -1},
 		{"shell words", `a "b c" d`, nil, "<M-C-b><M-C-b>", `a "b c" d`, 2},
+		{"yank-last-arg newer", "", []string{"a 1", "b 2", "c 3"}, "<M-.><M-.><M-.><M--><M-.>", "2", -1},
 		{"delete-char", "abc", nil, "<C-a><C-d>", "bc", 0},
 		{"upcase-word", "one two", nil, "<C-a><M-u>", "ONE two", 3},
 		{"downcase-word", "ONE TWO", nil, "<C-a><M-f><M-l>", "ONE two", 7},

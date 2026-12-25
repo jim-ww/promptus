@@ -121,6 +121,7 @@ func (e *Editor) argument(name string, k Key) result {
 		e.arg.digits = false
 		return resNone
 	}
+	e.thisFn = e.lastFn // readline's last function stays the one before
 	d := strings.TrimPrefix(k.String(), "M-")
 	switch {
 	case d == "-" && !e.arg.digits:
