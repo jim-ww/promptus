@@ -9,8 +9,10 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 type Candidate struct {
@@ -45,10 +47,7 @@ func Complete(line []rune, pos int, src Source) (start int, cands []Candidate) {
 	case strings.HasPrefix(word, "$") && !strings.ContainsAny(word, "/"):
 		cands = vars(word, src)
 	case strings.HasPrefix(word, "~") && !strings.Contains(word, "/") && src.Compgen != nil:
-		for _, u := range src.Compgen("-u", word[1:]) {
-			cands = append(cands, Candidate{Insert: "~" + quote(u) + "/", Display: "~" + u, Dir: true})
-		}
-		sortCands(cands)
+		cands = users(word, src)
 	case at >= 0 && !strings.Contains(word[at:], "/") && src.Compgen != nil && hosts(word, at, src, &cands):
 	case cmdPos && !strings.ContainsAny(word, "/") && !strings.HasPrefix(word, "~"):
 		cands = commands(word, src)
@@ -56,11 +55,9 @@ func Complete(line []rune, pos int, src Source) (start int, cands []Candidate) {
 			cands = append(cands, files(word, src.Cwd, true, src.IgnoreCase)...)
 		}
 	case cmdPos:
-		cands = filter(files(word, src.Cwd, false, src.IgnoreCase), func(c Candidate) bool { return c.Dir || isExec(src.Cwd, c) })
-	case cmd == "cd" || cmd == "pushd" || cmd == "rmdir":
-		cands = files(word, src.Cwd, true, src.IgnoreCase)
+		cands = runnable(files(word, src.Cwd, false, src.IgnoreCase), src.Cwd)
 	default:
-		cands = files(word, src.Cwd, false, src.IgnoreCase)
+		cands = files(word, src.Cwd, takesDir(cmd), src.IgnoreCase)
 	}
 	return start, cands
 }
@@ -82,15 +79,7 @@ func Forced(line []rune, pos int, src Source, kind string) (start int, cands []C
 		cands = vars(word, src)
 	case "user":
 		if src.Compgen != nil {
-			name, tilde := strings.CutPrefix(word, "~")
-			for _, u := range src.Compgen("-u", name) {
-				c := Candidate{Insert: quote(u) + " ", Display: u}
-				if tilde {
-					c = Candidate{Insert: "~" + quote(u) + "/", Display: "~" + u, Dir: true}
-				}
-				cands = append(cands, c)
-			}
-			sortCands(cands)
+			cands = users(word, src)
 		}
 	case "host":
 		if src.Compgen != nil {
@@ -138,7 +127,7 @@ func CommonPrefix(cands []Candidate) string {
 	p := cands[0].Insert
 	for _, c := range cands[1:] {
 		for !strings.HasPrefix(c.Insert, p) {
-			_, size := lastRune(p)
+			_, size := utf8.DecodeLastRuneInString(p)
 			p = p[:len(p)-size]
 		}
 	}
@@ -195,6 +184,24 @@ func context(line []rune, start int) (cmdPos bool, cmd string) {
 		i = j
 	}
 }
+
+// users completes a user name, as ~user/ after a ~.
+func users(word string, src Source) []Candidate {
+	var out []Candidate
+	name, tilde := strings.CutPrefix(word, "~")
+	for _, u := range src.Compgen("-u", name) {
+		c := Candidate{Insert: quote(u) + " ", Display: u}
+		if tilde {
+			c = Candidate{Insert: "~" + quote(u) + "/", Display: "~" + u, Dir: true}
+		}
+		out = append(out, c)
+	}
+	sortCands(out)
+	return out
+}
+
+// takesDir reports whether a command's arguments are directories.
+func takesDir(cmd string) bool { return cmd == "cd" || cmd == "pushd" || cmd == "rmdir" }
 
 // hosts completes the host name after the last @ of word (readline breaks
 // words at @ for bash and keeps it, rl_special_prefixes).
@@ -279,9 +286,9 @@ func Suggest(line []rune, cwd string, cache map[string][]os.DirEntry) string {
 		cache[dir] = ents
 		return ents, err
 	}
-	cands := filesIn(unquote(word), cwd, cmd == "cd" || cmd == "pushd" || cmd == "rmdir", false, read)
+	cands := filesIn(unquote(word), cwd, takesDir(cmd), false, read)
 	if cmdPos {
-		cands = filter(cands, func(c Candidate) bool { return c.Dir || isExec(cwd, c) })
+		cands = runnable(cands, cwd)
 	}
 	if len(cands) != 1 || !strings.HasPrefix(cands[0].Insert, word) {
 		return ""
@@ -299,10 +306,7 @@ func filesIn(word, cwd string, dirsOnly, ignoreCase bool, readDir func(string) (
 	if i := strings.LastIndexByte(word, '/'); i >= 0 {
 		dirPart, base = word[:i+1], word[i+1:]
 	}
-	dir := expandHome(dirPart)
-	if !filepath.IsAbs(dir) {
-		dir = filepath.Join(cwd, dir)
-	}
+	dir := abs(dirPart, cwd)
 	ents, err := readDir(dir)
 	if err != nil && len(ents) == 0 {
 		return nil
@@ -349,23 +353,15 @@ func filesIn(word, cwd string, dirsOnly, ignoreCase bool, readDir func(string) (
 	return out
 }
 
-func isExec(cwd string, c Candidate) bool {
-	p := expandHome(unquote(strings.TrimSuffix(c.Insert, " ")))
-	if !filepath.IsAbs(p) {
-		p = filepath.Join(cwd, p)
-	}
-	st, err := os.Stat(p)
-	return err == nil && st.Mode()&0o111 != 0
-}
-
-func filter(cands []Candidate, keep func(Candidate) bool) []Candidate {
-	out := cands[:0]
-	for _, c := range cands {
-		if keep(c) {
-			out = append(out, c)
+// runnable keeps the directories and executable files.
+func runnable(cands []Candidate, cwd string) []Candidate {
+	return slices.DeleteFunc(cands, func(c Candidate) bool {
+		if c.Dir {
+			return false
 		}
-	}
-	return out
+		st, err := os.Stat(abs(unquote(strings.TrimSuffix(c.Insert, " ")), cwd))
+		return err != nil || st.Mode()&0o111 == 0
+	})
 }
 
 func sortCands(c []Candidate) {
@@ -396,12 +392,21 @@ func expandHome(p string) string {
 		return p
 	}
 	name, rest, _ := strings.Cut(p[1:], "/")
-	if name == "" {
-		if home, err := os.UserHomeDir(); err == nil {
-			return home + p[1:]
-		}
-	} else if u, err := user.Lookup(name); err == nil {
-		return filepath.Join(u.HomeDir, rest) + "/"
+	switch home := HomeOf(name); {
+	case home == "":
+		return p
+	case name == "":
+		return home + p[1:]
+	default:
+		return filepath.Join(home, rest) + "/"
+	}
+}
+
+// abs is the file a name refers to, after ~ expansion, relative to cwd.
+func abs(name, cwd string) string {
+	p := expandHome(name)
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(cwd, p)
 	}
 	return p
 }
@@ -455,12 +460,4 @@ func unquote(s string) string {
 		}
 	}
 	return b.String()
-}
-
-func lastRune(s string) (rune, int) {
-	r := []rune(s)
-	if len(r) == 0 {
-		return 0, 0
-	}
-	return r[len(r)-1], len(string(r[len(r)-1]))
 }

@@ -4,7 +4,6 @@ package complete
 
 import (
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -660,11 +659,7 @@ func (r Result) Candidates(req Request, cwd string) []Candidate {
 }
 
 func isDir(name, cwd string) bool {
-	p := expandHome(name)
-	if !filepath.IsAbs(p) {
-		p = filepath.Join(cwd, p)
-	}
-	st, err := os.Stat(p)
+	st, err := os.Stat(abs(name, cwd))
 	return err == nil && st.IsDir()
 }
 
