@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package fuzzy scores how well a query matches a text, fzf style: the
 // query's characters must appear in order; matches at word starts and in
 // consecutive runs score higher, gaps lower.

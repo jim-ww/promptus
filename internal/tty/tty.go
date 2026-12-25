@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package tty provides raw terminal access through /dev/tty.
 //
 // Input is read only while a line is being edited, never in the background:

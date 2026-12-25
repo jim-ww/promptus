@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package e2e drives promptus in a real interactive bash inside tmux.
 // Skipped when tmux or bash is missing, or with -short.
 package e2e

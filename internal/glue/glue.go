@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package glue generates the bash side of promptus.
 package glue
 

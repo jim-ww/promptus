@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package history keeps the command history used for autosuggestions and
 // history search: bash's HISTFILE (read once) plus promptus' own store with
 // cwd, time and exit status per entry, shared between sessions.

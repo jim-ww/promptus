@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package proto implements the message framing between the bash glue and the editor.
 //
 // A message is a header line "<kind> <len> [args...]\n" followed by exactly

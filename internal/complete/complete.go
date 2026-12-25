@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
 // Package complete implements the built-in completers: commands, files,
 // directories and variables. Programmable completion (bash `complete`
 // specs) runs in bash and is not handled here.
