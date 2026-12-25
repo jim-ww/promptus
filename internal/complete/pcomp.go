@@ -391,11 +391,7 @@ func skipToDelim(s string, start int, delims string, noQuoteDelim bool) int {
 			i += 2
 			continue
 		case c == '`':
-			j := strings.IndexByte(s[i+1:], '`')
-			if j < 0 {
-				return len(s)
-			}
-			i += j + 2
+			i = skipTo(s, i+1, '`')
 			continue
 		}
 		isQuote := c == '\'' || c == '"'
@@ -406,11 +402,7 @@ func skipToDelim(s string, start int, delims string, noQuoteDelim bool) int {
 		case c == '\'' && i > 0 && s[i-1] == '$':
 			i = skipDollarSingle(s, i+1)
 		case c == '\'':
-			j := strings.IndexByte(s[i+1:], '\'')
-			if j < 0 {
-				return len(s)
-			}
-			i += j + 2
+			i = skipTo(s, i+1, '\'')
 		case c == '"':
 			i = skipDouble(s, i+1)
 		case c == '$' && i+1 < len(s) && (s[i+1] == '(' || s[i+1] == '{'):
@@ -420,6 +412,14 @@ func skipToDelim(s string, start int, delims string, noQuoteDelim bool) int {
 		default:
 			i++
 		}
+	}
+	return len(s)
+}
+
+// skipTo returns the index after the next c from i, len(s) if there is none.
+func skipTo(s string, i int, c byte) int {
+	if j := strings.IndexByte(s[i:], c); j >= 0 {
+		return i + j + 1
 	}
 	return len(s)
 }
@@ -452,11 +452,7 @@ func skipDouble(s string, i int) int {
 				i++
 			}
 		case '`':
-			j := strings.IndexByte(s[i+1:], '`')
-			if j < 0 {
-				return len(s)
-			}
-			i += j + 2
+			i = skipTo(s, i+1, '`')
 		default:
 			i++
 		}
@@ -477,11 +473,7 @@ func skipBalanced(s string, i int, open byte) int {
 			i += 2
 			continue
 		case '\'':
-			j := strings.IndexByte(s[i+1:], '\'')
-			if j < 0 {
-				return len(s)
-			}
-			i += j + 2
+			i = skipTo(s, i+1, '\'')
 			continue
 		case '"':
 			i = skipDouble(s, i+1)
