@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"golang.org/x/sys/unix"
 )
 
 type style uint8
@@ -96,6 +98,7 @@ type highlighter struct {
 	isCommand func(string) bool
 	cwd       string
 	paths     map[string]bool // cache of path existence for this edit
+	redirs    map[string]int  // cache of redirTarget
 	continued bool            // a continuation line: earlier lines are not known
 }
 
@@ -106,6 +109,13 @@ func (h *highlighter) pathExists(w string) bool {
 	if v, ok := h.paths[w]; ok {
 		return v
 	}
+	_, err := os.Lstat(h.resolve(w))
+	h.paths[w] = err == nil
+	return err == nil
+}
+
+// resolve is the path a literal word names, relative to cwd.
+func (h *highlighter) resolve(w string) string {
 	p := unescape(w)
 	if strings.HasPrefix(p, "~/") {
 		home, _ := os.UserHomeDir()
@@ -113,9 +123,50 @@ func (h *highlighter) pathExists(w string) bool {
 	} else if !filepath.IsAbs(p) {
 		p = filepath.Join(h.cwd, p)
 	}
-	_, err := os.Lstat(p)
-	h.paths[w] = err == nil
-	return err == nil
+	return p
+}
+
+const (
+	targetUnknown = iota // expansions: not checked
+	targetExists
+	targetNew // an output file that can be created
+	targetBad
+)
+
+// redirTarget checks the file of a redirection as bash would open it: an
+// input file must exist and be readable; an output file must be writable,
+// or else be creatable in its directory.
+func (h *highlighter) redirTarget(op, w string) int {
+	if strings.ContainsAny(w, "$`*?[{") || strings.HasPrefix(w, "~") && !strings.HasPrefix(w, "~/") {
+		return targetUnknown
+	}
+	key := op + "\x00" + w
+	if v, ok := h.redirs[key]; ok {
+		return v
+	}
+	if h.redirs == nil {
+		h.redirs = map[string]int{}
+	}
+	p := h.resolve(w)
+	r := targetBad
+	st, err := os.Stat(p)
+	switch {
+	case op == "<":
+		if err == nil && unix.Access(p, unix.R_OK) == nil {
+			r = targetExists
+		}
+	case err == nil:
+		if !st.IsDir() && unix.Access(p, unix.W_OK) == nil {
+			r = targetExists
+		}
+	case os.IsNotExist(err):
+		dir := filepath.Dir(p)
+		if d, err := os.Stat(dir); err == nil && d.IsDir() && unix.Access(dir, unix.W_OK|unix.X_OK) == nil {
+			r = targetNew
+		}
+	}
+	h.redirs[key] = r
+	return r
 }
 
 func fill(st []style, i, j int, s style) {

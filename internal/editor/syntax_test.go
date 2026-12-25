@@ -48,8 +48,16 @@ func TestSyntaxStyles(t *testing.T) {
 		{"! nope", "c.eeee"},
 		{"echo a\\\n  ls", "cccc........"},
 		{"echo a &>/dev/null", "cccc...ooppppppppp"},
-		{"echo a)", "cccc..e"},   // nothing open
-		{"(echo a)", "occcc..o"}, // a subshell
+		{"cat <file", "ccc.opppp"},
+		{"cat <nofile", "ccc.oeeeeee"},
+		{"echo >new", "cccc.o..."}, // can be created
+		{"echo >>file", "cccc.oopppp"},
+		{"echo >nodir/x", "cccc.oeeeeeee"},
+		{"echo >/", "cccc.oe"},             // a directory
+		{"echo >$f", "cccc.ovv"},           // not checked
+		{"cat <<<nofile", "ccc.ooo......"}, // a string
+		{"echo a)", "cccc..e"},             // nothing open
+		{"(echo a)", "occcc..o"},           // a subshell
 		{"echo $(ls)", "cccc.oocco"},
 		{"case x in a) ls;; esac", "cccc...cc..o.ccoo.cccc"},
 	}

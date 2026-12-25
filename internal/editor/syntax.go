@@ -437,9 +437,18 @@ func (p *parser) redirection(stop rune) bool {
 		if strings.Trim(target, "0123456789-") != "" {
 			p.argument(s, target)
 		}
+	case op == "<<<":
+		p.argument(s, target)
 	default:
-		if p.h.pathExists(target) {
+		switch p.h.redirTarget(op, target) {
+		case targetExists:
 			underline(p.st, s, p.i)
+		case targetBad:
+			for k := s; k < p.i; k++ {
+				if p.st[k] == stPlain {
+					p.st[k] = stError
+				}
+			}
 		}
 	}
 	return true
