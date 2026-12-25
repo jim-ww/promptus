@@ -5,6 +5,7 @@ package main
 import (
 	"fmt"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime/debug"
@@ -125,7 +126,7 @@ func runEditor() error {
 			s.config = parseConfig(m.Body)
 		case "histfile": // at init: read the histories while the user types
 			s.histfile = m.Body
-			s.histTimestamps = len(m.Args) > 0 && m.Args[0] == "1"
+			s.histTimestamps = arg(m, 0) == "1"
 			s.loadHistory()
 		case "keymapfile": // at init
 			s.keymapFile = m.Body
@@ -149,7 +150,7 @@ func runEditor() error {
 			s.prompt = m.Body
 		case "commands":
 			if m.Body != "" { // empty: unchanged
-				s.cmds.setShell(splitLines(m.Body), m.Args)
+				s.cmds.setShell(splitLines(m.Body), arg(m, 0) == "1")
 			}
 		case "edit":
 			if err := s.edit(m); err != nil {
@@ -160,20 +161,14 @@ func runEditor() error {
 }
 
 func (s *session) edit(m proto.Msg) error {
-	arg := func(i int) string {
-		if i < len(m.Args) {
-			return m.Args[i]
-		}
-		return ""
-	}
-	point, _ := strconv.Atoi(arg(0))
-	status, _ := strconv.Atoi(arg(1))
-	vi := arg(2) == "vi"
-	key := arg(3)
+	point, _ := strconv.Atoi(arg(m, 0))
+	status, _ := strconv.Atoi(arg(m, 1))
+	vi := arg(m, 2) == "vi"
+	key := arg(m, 3)
 	if key == "-" {
 		key = ""
 	}
-	cont := arg(4) == "1" // a line of a command bash is still reading
+	cont := arg(m, 4) == "1" // a line of a command bash is still reading
 	if s.histLoaded == nil {
 		s.loadHistory()
 	}
@@ -287,20 +282,17 @@ func (s *session) loadKeymap(vi bool) editor.Inputrc {
 	if !ok {
 		return editor.LoadInputrc(vi)
 	}
-	var mine []string
-	for _, m := range s.macros {
-		if k, line, _ := strings.Cut(m, "\x1f"); k == km {
-			mine = append(mine, line)
-		}
-	}
-	rc := editor.FromBash(text+"\n"+strings.Join(mine, "\n"), s.rlvars, vi)
+	macros := map[string]string{}
 	for i, m := range s.macros {
 		if k, line, _ := strings.Cut(m, "\x1f"); k == km {
+			text += "\n" + line
 			if _, fn, ok := editor.ParseBinding(line); ok {
-				rc.Bindings["macro:"+strconv.Itoa(i)] = fn
+				macros["macro:"+strconv.Itoa(i)] = fn
 			}
 		}
 	}
+	rc := editor.FromBash(text, s.rlvars, vi)
+	maps.Copy(rc.Bindings, macros)
 	return rc
 }
 
@@ -336,11 +328,17 @@ func (s *session) readKeymaps() {
 	if data == "" {
 		return
 	}
+	s.keymaps, s.rlvars = splitKeymaps(data)
+}
+
+// splitKeymaps splits a keymap snapshot into bash's keymaps by name and its
+// readline variables.
+func splitKeymaps(data string) (map[string]string, string) {
 	emacs, rest, _ := strings.Cut(data, "#promptus vi-insert\n")
 	vi, rest, _ := strings.Cut(rest, "#promptus vi-command\n")
 	vicmd, rest, _ := strings.Cut(rest, "#promptus vars\n")
-	s.rlvars, _, _ = strings.Cut(rest, "#promptus end\n")
-	s.keymaps["emacs"], s.keymaps["vi-insert"], s.keymaps["vi-command"] = emacs, vi, vicmd
+	vars, _, _ := strings.Cut(rest, "#promptus end\n")
+	return map[string]string{"emacs": emacs, "vi-insert": vi, "vi-command": vicmd}, vars
 }
 
 // reReadInit applies the inputrc to the current bindings, and asks the
@@ -350,9 +348,7 @@ func (s *session) reReadInit(vi bool) {
 	if rc == nil {
 		return
 	}
-	for k, v := range editor.LoadInputrc(vi).Bindings {
-		rc.Bindings[k] = v
-	}
+	maps.Copy(rc.Bindings, editor.LoadInputrc(vi).Bindings)
 	s.conn.Send("reread", "")
 }
 
@@ -364,10 +360,7 @@ func (s *session) mergeKeymaps(data string) {
 	if s.keymaps == nil {
 		s.readKeymaps()
 	}
-	emacs, rest, _ := strings.Cut(data, "#promptus vi-insert\n")
-	vi, rest, _ := strings.Cut(rest, "#promptus vi-command\n")
-	vicmd, rest, _ := strings.Cut(rest, "#promptus vars\n")
-	vars, _, _ := strings.Cut(rest, "#promptus end\n")
+	keymaps, vars := splitKeymaps(data)
 	add := func(old, cur string) string {
 		have := map[string]bool{}
 		for _, l := range splitLines(old) {
@@ -380,27 +373,30 @@ func (s *session) mergeKeymaps(data string) {
 		}
 		return old
 	}
-	s.keymaps["emacs"] = add(s.keymaps["emacs"], emacs)
-	s.keymaps["vi-insert"] = add(s.keymaps["vi-insert"], vi)
-	s.keymaps["vi-command"] = add(s.keymaps["vi-command"], vicmd)
+	for name, text := range keymaps {
+		s.keymaps[name] = add(s.keymaps[name], text)
+	}
 	s.rlvars = add(s.rlvars, vars)
 	s.inputrc, s.viCmd = nil, nil
 }
 
-// request asks the glue for state while it waits in the widget.
-func (s *session) request(kind string, f func(proto.Msg)) error {
-	s.conn.Send(kind, "")
-	if err := s.conn.Flush(); err != nil {
-		return err
+// call sends a request to the glue, which waits in the widget, and reads
+// its reply; ok is false on an error or a reply of another kind.
+func (s *session) call(kind, body string, args ...string) (m proto.Msg, ok bool) {
+	s.conn.Send(kind, body, args...)
+	if s.conn.Flush() != nil {
+		return m, false
 	}
 	m, err := s.conn.Read()
-	if err != nil {
-		return err
+	return m, err == nil && m.Kind == kind
+}
+
+// arg is a message's argument i, "" if it has fewer.
+func arg(m proto.Msg, i int) string {
+	if i < len(m.Args) {
+		return m.Args[i]
 	}
-	if m.Kind == kind {
-		f(m)
-	}
-	return nil
+	return ""
 }
 
 // parseWidgets reads bind -X output: lines `"keyseq" "command"`, both
@@ -444,33 +440,19 @@ func quoted(s string) (string, string, bool) {
 }
 
 // runWidget asks bash to run a user bind -x widget on the buffer.
-func (s *session) runWidget(i int, line string, point int) (string, int, error) {
-	s.conn.Send("widget", s.widgetCmds[i]+"\x1f"+line, strconv.Itoa(point))
-	if err := s.conn.Flush(); err != nil {
-		return "", 0, err
+func (s *session) runWidget(i int, line string, point int) (string, int) {
+	m, ok := s.call("widget", s.widgetCmds[i]+"\x1f"+line, strconv.Itoa(point))
+	if !ok || len(m.Args) == 0 {
+		return line, point
 	}
-	m, err := s.conn.Read()
-	if err != nil {
-		return "", 0, err
-	}
-	if m.Kind != "widget" || len(m.Args) == 0 {
-		return line, point, nil
-	}
-	p, _ := strconv.Atoi(m.Args[0])
-	return m.Body, p, nil
+	p, _ := strconv.Atoi(arg(m, 0))
+	return m.Body, p
 }
 
 // histExpand has bash perform history expansion on a line.
 func (s *session) histExpand(line string) (string, bool) {
-	s.conn.Send("histexpand", line)
-	if err := s.conn.Flush(); err != nil {
-		return "", false
-	}
-	m, err := s.conn.Read()
-	if err != nil || m.Kind != "histexpand" || len(m.Args) == 0 || m.Args[0] != "0" {
-		return "", false
-	}
-	return m.Body, true
+	m, ok := s.call("histexpand", line)
+	return m.Body, ok && arg(m, 0) == "0"
 }
 
 // editCommand has bash run the user's editor on text in a temporary file.
@@ -489,12 +471,7 @@ func (s *session) editCommand(text string, vi bool) (string, bool) {
 	if vi {
 		mode = "vi"
 	}
-	s.conn.Send("editcmd", f.Name(), mode)
-	if err := s.conn.Flush(); err != nil {
-		return "", false
-	}
-	m, err := s.conn.Read()
-	if err != nil || m.Kind != "editcmd" || len(m.Args) == 0 || m.Args[0] != "0" {
+	if m, ok := s.call("editcmd", f.Name(), mode); !ok || arg(m, 0) != "0" {
 		return "", false
 	}
 	data, err := os.ReadFile(f.Name())
@@ -502,41 +479,26 @@ func (s *session) editCommand(text string, vi bool) (string, bool) {
 }
 
 // programmable asks bash to run the completion spec for the request.
-func (s *session) programmable(r complete.Request) (complete.Result, error) {
+func (s *session) programmable(r complete.Request) complete.Result {
 	var m proto.Msg
-	flags := ""
+	var flags string
 	// with progcomp_alias, the glue replies "alias" when no compspec
 	// applies and the command is an alias; bash stops after 32 retries
 	for try := 0; ; try++ {
 		fields := append([]string{r.Cmd, r.Text, r.Prev, r.Line}, r.Words...)
-		s.conn.Send("pcomp", strings.Join(fields, "\x1f"), strconv.Itoa(r.Point), strconv.Itoa(r.CWord), r.Steps)
-		if err := s.conn.Flush(); err != nil {
-			return complete.Result{}, err
+		var ok bool
+		if m, ok = s.call("pcomp", strings.Join(fields, "\x1f"), strconv.Itoa(r.Point), strconv.Itoa(r.CWord), r.Steps); !ok {
+			return complete.Result{}
 		}
-		var err error
-		m, err = s.conn.Read()
-		if err != nil || m.Kind != "pcomp" {
-			return complete.Result{}, err
-		}
-		flags = ""
-		if len(m.Args) > 0 {
-			flags = m.Args[0]
-		}
-		if flags != "alias" {
+		if flags = arg(m, 0); flags != "alias" {
 			break
 		}
-		breaks := s.breaks
-		if breaks == "" {
-			breaks = complete.DefaultWordBreaks
+		if r, ok = r.WithAlias(m.Body, s.breaks); !ok || try >= 32 {
+			return complete.Result{}
 		}
-		next, ok := r.WithAlias(m.Body, breaks)
-		if !ok || try >= 32 {
-			return complete.Result{}, nil
-		}
-		r = next
 	}
 	if flags == "nospec" {
-		return complete.Result{}, nil
+		return complete.Result{}
 	}
 	res := complete.Result{Found: true, Opts: map[string]bool{}}
 	for _, f := range strings.Split(flags, ",") {
@@ -547,25 +509,22 @@ func (s *session) programmable(r complete.Request) (complete.Result, error) {
 	if m.Body != "" {
 		res.Matches = strings.Split(m.Body, "\x1f")
 	}
-	return res, nil
+	return res
 }
 
 // compgen asks bash for compgen's matches of an action on a word.
 func (s *session) compgen(action, word string) []string {
-	var out []string
-	s.conn.Send("compgen", word, action)
-	if err := s.conn.Flush(); err != nil {
-		return nil
+	if m, ok := s.call("compgen", word, action); ok {
+		return splitLines(m.Body)
 	}
-	if m, err := s.conn.Read(); err == nil && m.Kind == "compgen" {
-		out = splitLines(m.Body)
-	}
-	return out
+	return nil
 }
 
 func (s *session) loadVars() []string {
 	if s.vars == nil {
-		s.request("vars", func(m proto.Msg) { s.vars = splitLines(m.Body) })
+		if m, ok := s.call("vars", ""); ok {
+			s.vars = splitLines(m.Body)
+		}
 	}
 	return s.vars
 }
@@ -619,12 +578,12 @@ type commandSet struct {
 	changed bool
 }
 
-func (c *commandSet) setShell(names []string, args []string) {
+func (c *commandSet) setShell(names []string, autocd bool) {
 	c.shell = make(map[string]bool, len(names))
 	for _, n := range names {
 		c.shell[n] = true
 	}
-	c.autocd = len(args) > 0 && args[0] == "1"
+	c.autocd = autocd
 	c.changed = true
 }
 

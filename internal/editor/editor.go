@@ -36,7 +36,7 @@ type Shell struct {
 	// user `bind -x` widgets: key → index for RunWidget, which runs the
 	// widget in bash with READLINE_LINE/READLINE_POINT and returns them
 	Widgets   map[string]int
-	RunWidget func(i int, line string, point int) (string, int, error)
+	RunWidget func(i int, line string, point int) (string, int)
 
 	// EditCommand edits text in bash's $VISUAL/$EDITOR (vi or emacs by
 	// default); false if the editor failed
@@ -49,7 +49,7 @@ type Shell struct {
 
 	// programmable completion (bash `complete` specs), run in bash
 	WordBreaks   string
-	Programmable func(complete.Request) (complete.Result, error)
+	Programmable func(complete.Request) complete.Result
 }
 
 type Editor struct {
@@ -567,12 +567,9 @@ func (e *Editor) runWidget(i int) {
 	e.menu, e.search = nil, nil
 	e.finish()
 	e.tty.Restore()
-	line, point, err := e.sh.RunWidget(i, string(e.buf), e.pos)
+	line, point := e.sh.RunWidget(i, string(e.buf), e.pos)
 	e.tty.Raw()
 	e.cols, e.rows = e.tty.Size()
-	if err != nil {
-		return
-	}
 	e.buf = []rune(line)
 	e.pos = min(max(point, 0), len(e.buf))
 }
@@ -705,16 +702,12 @@ func (e *Editor) programmable() (int, []complete.Candidate, bool) {
 	if e.sh.Programmable == nil {
 		return 0, nil, false
 	}
-	breaks := e.sh.WordBreaks
-	if breaks == "" {
-		breaks = complete.DefaultWordBreaks
-	}
-	req, ok := complete.Prepare(e.buf, e.pos, breaks)
+	req, ok := complete.Prepare(e.buf, e.pos, e.sh.WordBreaks)
 	if !ok {
 		return 0, nil, false
 	}
-	res, err := e.sh.Programmable(req)
-	if err != nil || res.Fallback() {
+	res := e.sh.Programmable(req)
+	if res.Fallback() {
 		return 0, nil, false
 	}
 	return req.TextStart, res.Candidates(req, e.sh.Cwd), true

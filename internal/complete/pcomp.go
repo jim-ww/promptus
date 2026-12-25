@@ -41,8 +41,11 @@ const DefaultWordBreaks = " \t\n\"'@><=;|&(:"
 // Prepare decides whether bash would use programmable completion at pos
 // and builds the request; false means bash's default completion (command
 // names in command position, else file names). Port of
-// attempt_shell_completion.
+// attempt_shell_completion. Empty breaks are DefaultWordBreaks.
 func Prepare(buf []rune, pos int, breaks string) (Request, bool) {
+	if breaks == "" {
+		breaks = DefaultWordBreaks
+	}
 	line := string(buf)
 	point := len(string(buf[:pos]))
 	start, quote := completionWord(line, point, breaks)
@@ -136,11 +139,18 @@ func Prepare(buf []rune, pos int, breaks string) (Request, bool) {
 		Quote:     quote,
 		Steps:     steps,
 	}
+	r.split(breaks)
+	return r, true
+}
+
+// split sets the words of the line, the current one and the one before it
+// (build_arg_list).
+func (r *Request) split(breaks string) {
 	r.Words, r.CWord = splitAtDelims(r.Line, breaks, r.Point)
-	if len(r.Words) > 0 { // build_arg_list
+	r.Prev = ""
+	if len(r.Words) > 0 {
 		r.Prev = r.Words[min(max(r.CWord-1, 0), len(r.Words)-1)]
 	}
-	return r, true
 }
 
 // WithAlias is the request with the command replaced by its alias value,
@@ -149,6 +159,9 @@ func Prepare(buf []rune, pos int, breaks string) (Request, bool) {
 // the length difference, the word being completed stays. False if the
 // value has no first word.
 func (r Request) WithAlias(value, breaks string) (Request, bool) {
+	if breaks == "" {
+		breaks = DefaultWordBreaks
+	}
 	ind := skipToDelim(value, 0, "()<>;&| \t\n", false)
 	if ind <= 0 || !strings.HasPrefix(r.Line, r.Cmd) {
 		return r, false
@@ -158,11 +171,7 @@ func (r Request) WithAlias(value, breaks string) (Request, bool) {
 	n.Point = r.Point + len(value) - len(r.Cmd)
 	n.Cmd = value[:ind]
 	n.Steps = "c"
-	n.Words, n.CWord = splitAtDelims(n.Line, breaks, n.Point)
-	n.Prev = ""
-	if len(n.Words) > 0 {
-		n.Prev = n.Words[min(max(n.CWord-1, 0), len(n.Words)-1)]
-	}
+	n.split(breaks)
 	return n, true
 }
 
