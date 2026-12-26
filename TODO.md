@@ -1,0 +1,1 @@
+- local paths in env vars not suggested. e.g. ENV=some/path ... not suggested

@@ -19,6 +19,7 @@ type Candidate struct {
 	Insert  string // replaces the word, already quoted, with a trailing space or slash
 	Display string // shown in the menu
 	Dir     bool
+	Inner   bool // matches the word inside the name, not at its start
 }
 
 // Source provides shell state.
@@ -52,7 +53,7 @@ func Complete(line []rune, pos int, src Source) (start int, cands []Candidate) {
 	case cmdPos && !strings.ContainsAny(word, "/") && !strings.HasPrefix(word, "~"):
 		cands = commands(word, src)
 		if src.AutoCD {
-			cands = append(cands, files(word, src.Cwd, true, src.IgnoreCase)...)
+			cands = append(cands, filesIn(word, src.Cwd, true, src.IgnoreCase, false, os.ReadDir)...)
 		}
 	case cmdPos:
 		cands = runnable(files(word, src.Cwd, false, src.IgnoreCase), src.Cwd)
@@ -286,7 +287,7 @@ func Suggest(line []rune, cwd string, cache map[string][]os.DirEntry) string {
 		cache[dir] = ents
 		return ents, err
 	}
-	cands := filesIn(unquote(word), cwd, takesDir(cmd), false, read)
+	cands := filesIn(unquote(word), cwd, takesDir(cmd), false, false, read)
 	if cmdPos {
 		cands = runnable(cands, cwd)
 	}
@@ -296,12 +297,13 @@ func Suggest(line []rune, cwd string, cache map[string][]os.DirEntry) string {
 	return strings.TrimSuffix(cands[0].Insert[len(word):], " ")
 }
 
-// files completes word as a path relative to cwd.
+// files completes word as a path relative to cwd; if no name starts with
+// its last component, names containing it match.
 func files(word, cwd string, dirsOnly, ignoreCase bool) []Candidate {
-	return filesIn(word, cwd, dirsOnly, ignoreCase, os.ReadDir)
+	return filesIn(word, cwd, dirsOnly, ignoreCase, true, os.ReadDir)
 }
 
-func filesIn(word, cwd string, dirsOnly, ignoreCase bool, readDir func(string) ([]os.DirEntry, error)) []Candidate {
+func filesIn(word, cwd string, dirsOnly, ignoreCase, inner bool, readDir func(string) ([]os.DirEntry, error)) []Candidate {
 	dirPart, base := "", word
 	if i := strings.LastIndexByte(word, '/'); i >= 0 {
 		dirPart, base = word[:i+1], word[i+1:]
@@ -311,18 +313,18 @@ func filesIn(word, cwd string, dirsOnly, ignoreCase bool, readDir func(string) (
 	if err != nil && len(ents) == 0 {
 		return nil
 	}
-	match := func(fold bool) []Candidate {
+	lower := strings.ToLower(base)
+	exact := func(name string) bool { return strings.HasPrefix(name, base) }
+	fold := func(name string) bool { return strings.HasPrefix(strings.ToLower(name), lower) }
+	contains := func(name string) bool { return strings.Contains(strings.ToLower(name), lower) }
+	match := func(matches func(string) bool) []Candidate {
 		var out []Candidate
 		for _, e := range ents {
 			name := e.Name()
 			if strings.HasPrefix(name, ".") && !strings.HasPrefix(base, ".") {
 				continue
 			}
-			if fold {
-				if !strings.HasPrefix(strings.ToLower(name), strings.ToLower(base)) {
-					continue
-				}
-			} else if !strings.HasPrefix(name, base) {
+			if !matches(name) {
 				continue
 			}
 			isDir := e.IsDir()
@@ -345,9 +347,18 @@ func filesIn(word, cwd string, dirsOnly, ignoreCase bool, readDir func(string) (
 		}
 		return out
 	}
-	out := match(ignoreCase)
-	if len(out) == 0 && !ignoreCase {
-		out = match(true)
+	var out []Candidate
+	if !ignoreCase {
+		out = match(exact)
+	}
+	if len(out) == 0 {
+		out = match(fold)
+	}
+	if len(out) == 0 && inner {
+		out = match(contains)
+		for i := range out {
+			out[i].Inner = true
+		}
 	}
 	sortCands(out)
 	return out

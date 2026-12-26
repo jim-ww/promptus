@@ -77,6 +77,35 @@ func TestComplete(t *testing.T) {
 	}
 }
 
+func TestCompleteInner(t *testing.T) {
+	src := setup(t)
+	for _, f := range []string{"debug_1.log", "debug_2.LOG", ".old.log", "docs/run.log"} {
+		os.WriteFile(filepath.Join(src.Cwd, f), nil, 0o644)
+	}
+	for line, want := range map[string]string{
+		"zstd log":      "debug_1.log ,debug_2.LOG ",
+		"zstd _1":       "debug_1.log ",
+		"zstd .log":     ".old.log ,debug_1.log ,debug_2.LOG ",
+		"zstd docs/log": "docs/run.log ",
+		"cd load":       "Downloads/",
+		"cd log":        "",
+		"load":          "", // command names and autocd match at the start only
+	} {
+		_, cands := Complete([]rune(line), len(line), src)
+		if got := inserts(cands); got != want {
+			t.Errorf("%q: got %q, want %q", line, got, want)
+		}
+		for _, c := range cands {
+			if !c.Inner {
+				t.Errorf("%q: %q is not marked inner", line, c.Insert)
+			}
+		}
+	}
+	if _, cands := Complete([]rune("zstd d"), 6, src); inserts(cands) != "debug_1.log ,debug_2.LOG ,docs/" || cands[0].Inner {
+		t.Errorf("names starting with the word do not win: %q", inserts(cands))
+	}
+}
+
 func TestCommonPrefix(t *testing.T) {
 	c := []Candidate{{Insert: "docs/"}, {Insert: "docker "}}
 	if got := CommonPrefix(c); got != "doc" {

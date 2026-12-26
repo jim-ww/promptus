@@ -91,7 +91,7 @@ func TestEditOutcomes(t *testing.T) {
 
 func TestEditKeys(t *testing.T) {
 	dir := t.TempDir()
-	for _, f := range []string{"fa", "fb", "fc"} {
+	for _, f := range []string{"fa", "fb", "fc", "debug_1.log", "debug_2.log"} {
 		os.WriteFile(filepath.Join(dir, f), nil, 0o600)
 	}
 	hist := []string{"git status", "git commit", "ls"}
@@ -110,6 +110,9 @@ func TestEditKeys(t *testing.T) {
 		{"menu columns", "cat f\t\x1b[C\x1b[C\x1b[C\x1b[D\r\r", "cat fb ", ""},
 		{"menu cancel", "cat f\t\t\x1b" + pause + "\r", "cat f", ""},
 		{"menu closes on typing", "cat f\tx\r", "cat fx", ""},
+		{"menu inside names", "cat log\t\r", "cat log", "debug_2.log"},
+		{"menu inside names select", "cat log\t\t\r\r", "cat debug_1.log ", ""},
+		{"complete inside name", "cat _2\t\r", "cat debug_2.log ", ""},
 		{"search", "\x12git\r\r", "git commit", "history ❯ git"},
 		{"search older", "\x12git\x12\r\r", "git status", ""},
 		{"search newer", "\x12git\x12\x10\r\r", "git commit", ""},

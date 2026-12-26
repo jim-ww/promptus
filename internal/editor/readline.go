@@ -561,7 +561,8 @@ func (e *Editor) applyCompletions(start int, cands []complete.Candidate) {
 		e.replace(start, e.pos, []rune(cands[0].Insert))
 		return
 	}
-	if p := []rune(complete.CommonPrefix(cands)); len(p) > e.pos-start {
+	// the common prefix of inner matches may not contain what was typed
+	if p := []rune(complete.CommonPrefix(cands)); !cands[0].Inner && len(p) > e.pos-start {
 		e.replace(start, e.pos, p)
 	}
 	e.listCompletions(start, cands)

@@ -44,7 +44,8 @@ are picked up at the next prompt.
   you just ran; with no match in history, the only file or directory that
   completes the word. Right arrow or End accepts it; Alt-f accepts one word.
 - **Tab**: completes, or opens a menu when there are several matches.
-  Files are listed for any command.
+  Files are listed for any command; if no name starts with the word, those
+  containing it are.
 - **Up/Down**: search history for entries containing what you typed.
 - **Ctrl-R**: fuzzy history search.
 - **Ctrl-Backspace**: deletes a word.
