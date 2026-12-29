@@ -299,9 +299,9 @@ __promptus_pcomp() { # fields point cword steps
 	fi
 	((__p_fileacts)) && __p_opt[filenames]=1
 
-	local __p_flags=${!__p_opt[*]}
-	__p_flags=${__p_flags// /,}
-	local IFS=$'\x1f'
+	local IFS=,
+	local __p_flags="${!__p_opt[*]}"
+	IFS=$'\x1f'
 	__promptus_send pcomp "${__p_flags:--}" "${__p_res[*]}"
 }
 
@@ -376,6 +376,7 @@ __promptus_edit() { # key lastarg
 
 __promptus_edit_line() { # status key
 	local st=$1 kind len arg body out
+	local -a args
 	__promptus_hooked || __promptus_hook_prompt
 	__promptus_expand_prompt
 	# writing to a dead editor would kill bash with SIGPIPE
@@ -420,7 +421,10 @@ __promptus_edit_line() { # status key
 			__promptus_compgen out -v
 			__promptus_send vars "" "$out"
 			;;
-		pcomp) __promptus_pcomp "$body" $arg ;;
+		pcomp)
+			IFS=' ' read -r -a args <<<"$arg"
+			__promptus_pcomp "$body" "${args[@]}"
+			;;
 		editcmd)
 			# edit-and-execute-command: fc -e "${VISUAL:-${EDITOR:-emacs}}"
 			local __e=${VISUAL:-${EDITOR:-emacs}}
@@ -446,8 +450,8 @@ __promptus_edit_line() { # status key
 			fi
 			;;
 		compgen)
-			# shellcheck disable=SC2086 # the action's words
-			__promptus_compgen out $arg -- "$body"
+			IFS=' ' read -r -a args <<<"$arg" # the action's words
+			__promptus_compgen out "${args[@]}" -- "$body"
 			__promptus_send compgen "" "$out"
 			;;
 		widget)

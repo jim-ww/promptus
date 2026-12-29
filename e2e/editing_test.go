@@ -156,6 +156,14 @@ func TestHistorySettings(t *testing.T) {
 	}
 }
 
+func TestCompletionWithIFS(t *testing.T) {
+	s := start(t, opts{after: `f() { COMPREPLY=("p$COMP_POINT-$COMP_CWORD"); }; complete -o nospace -o nosort -F f foo; IFS=:`})
+	s.typ("foo p")
+	s.keys("Tab")
+	s.typ("z")
+	s.waitLast("$ foo p5-1z")
+}
+
 func TestShellOptions(t *testing.T) {
 	for _, o := range []string{"-u", "-e"} {
 		t.Run(o, func(t *testing.T) {
