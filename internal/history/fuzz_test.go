@@ -24,7 +24,7 @@ func FuzzFormat(f *testing.F) {
 		want := Entry{Cmd: cmd, Cwd: cwd, Time: tm, Status: status}
 		s := format(want)
 		for _, multiline := range []bool{false, true} {
-			got, n := parse("first\n"+s+"last\n", 0, multiline)
+			got, n := parse("first\n"+s+"last\n", 0, multiline, 3)
 			if len(got) != 3 || n != len(s)+11 || got[0].Cmd != "first" || got[2].Cmd != "last" {
 				t.Fatalf("%q: got %+v", s, got)
 			}

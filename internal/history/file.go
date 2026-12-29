@@ -79,12 +79,14 @@ func (h *History) refresh() {
 		return
 	}
 	data := string(b[:bytes.LastIndexByte(b, '\n')+1]) // a partial last line is read again next time
+	nlines := strings.Count(data, "\n")
 	if h.offset == 0 {
 		first, _, _ := strings.Cut(data, "\n")
 		h.multiline = isStamp(first) && h.stamps
-		h.index = make(map[string]int, strings.Count(data, "\n")/2)
+		h.index = make(map[string]int, nlines/2)
+		h.entries = make([]Entry, 0, nlines/2+1)
 	}
-	entries, n := parse(data, h.offset, h.multiline)
+	entries, n := parse(data, h.offset, h.multiline, nlines/2+1)
 	for _, e := range entries {
 		h.add(e)
 	}
@@ -179,7 +181,7 @@ func (h *History) Commit(e Entry) error {
 	if _, err := f.ReadAt(b, h.start); err != nil && err != io.EOF {
 		return err
 	}
-	entries, n := parse(string(b), h.start, true)
+	entries, n := parse(string(b), h.start, true, len(b)/2+1)
 	if len(entries) == 0 || n != len(b) {
 		if i, ok := h.index[e.Cmd]; ok {
 			e.info = h.entries[i].info
@@ -263,7 +265,8 @@ func isStamp(l string) bool { return len(l) > 1 && l[0] == '#' && l[1] >= '0' &&
 // left. As readline (histfile.c read_history), with multiline a line without
 // a timestamp continues the entry before it, else it is an entry; so it is
 // after an entry of promptus, which has its number of lines.
-func parse(data string, base int64, multiline bool) (out []Entry, read int) {
+func parse(data string, base int64, multiline bool, capHint int) (out []Entry, read int) {
+	out = make([]Entry, 0, capHint)
 	var cur Entry
 	var lines int       // of the command, 0 when not known
 	var ours bool       // the last timestamp is from promptus

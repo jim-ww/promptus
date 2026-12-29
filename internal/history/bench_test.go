@@ -29,11 +29,15 @@ func benchStore(b *testing.B, n int) string {
 	return path
 }
 
+// BenchmarkLoad100k is what a session does at startup: read the file and
+// build the suggestion indexes.
 func BenchmarkLoad100k(b *testing.B) {
 	path := benchStore(b, 100000)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		New(path).Refresh()
+		h := New(path)
+		h.Refresh()
+		h.Prepare()
 	}
 }
 

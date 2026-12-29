@@ -49,6 +49,16 @@ __promptus_recv() {
 	fi
 }
 
+# Sets __promptus_int to the user's INT trap; without a fork on bash 5.3
+__promptus_capture_int() {
+	local -n __c=$1
+	if ((__promptus_compgen_v)); then
+		__c=${ trap -p INT; }
+	else
+		__c=$(trap -p INT 2>/dev/null)
+	fi
+}
+
 # Has bash write the last command to its history file, where the editor adds
 # the status and directory (history/file.go). First in PROMPT_COMMAND: the
 # user's entries may run history -a too.
@@ -60,7 +70,7 @@ __promptus_save_history() {
 	[[ $f == /* ]] || f=${f:+$PWD/$f}
 	if [[ $f ]] && { [[ -f $f && -w $f ]] || [[ ! -e $f && -w ${f%/*}/ ]]; }; then
 		# Ctrl-C must not leave a reply unread
-		__promptus_capture int trap -p INT
+		__promptus_capture_int int
 		trap '' INT
 		__promptus_send histbegin "$__promptus_st" "$f"
 		if __promptus_recv; then
