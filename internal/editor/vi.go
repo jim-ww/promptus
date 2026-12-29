@@ -141,6 +141,7 @@ func (e *Editor) viKey(k Key) result {
 	explicit := v.count > 0
 
 	if v.op != 0 {
+		v.countKeys = nil                                                // recorded with the operator
 		if op := viRune(name, k); op == 0 && viOperators[name] == v.op { // dd, cc, yy: whole line
 			e.viApply(v.op, 0, len(e.buf))
 			v.op, v.count = 0, 0

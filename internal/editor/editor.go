@@ -367,6 +367,10 @@ func (e *Editor) dispatch(k Key) result {
 		if rest, ok := strings.CutPrefix(k.Name, "M-"); ok {
 			if _, bound := e.sh.Bindings[k.String()]; !bound {
 				e.viEnterNormal()
+				if v := &e.vi; v.rec != nil && e.macroDepth == 0 { // the change ends at Esc
+					v.rec[len(v.rec)-1] = Key{Name: "esc"}
+					v.lastChange, v.rec = v.rec, nil
+				}
 				return e.viKey(unmeta(rest))
 			}
 		}

@@ -57,6 +57,8 @@ func TestVi(t *testing.T) {
 		{"one two three", 13, "<esc>0dw.", "three", 0},            // redo
 		{"a b c d e", 9, "<esc>0x..", " c d e", 0},                // redo x
 		{"one two three", 13, "<esc>0cwX<esc>w.", "X X three", 2}, // redo a change with insertion
+		{"b", 1, "<esc>0iX<M-.>", "XXb", 0},                       // Esc typed fast ends the change
+		{"a b cdef", 8, "<esc>0d2wrz.", "zdef", 0},                // the count of d2w is not that of r
 		{"aaaa bbbb", 9, "<esc>0x3.", " bbbb", 0},                 // redo with a new count
 		{"f(a(b)c)", 8, "<esc>0%", "f(a(b)c)", 7},                 // match
 		{"f(a(b)c)", 8, "<esc>0f(%", "f(a(b)c)", 7},
