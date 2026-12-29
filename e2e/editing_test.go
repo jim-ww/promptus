@@ -609,3 +609,47 @@ func TestPathSuggestion(t *testing.T) {
 	s.keys("Right", "Enter")
 	s.waitFor("\ncontents\n$")
 }
+
+func TestPasteHistory(t *testing.T) {
+	s := start(t, opts{})
+	s.clear()
+	s.tmux("set-buffer", "echo pasted")
+	s.tmux("paste-buffer", "-p", "-d")
+	s.waitLast("$ echo pasted")
+	if sc := s.tmux("capture-pane", "-p", "-e"); !strings.Contains(sc, "\x1b[32mecho") {
+		t.Errorf("pasted line not highlighted:\n%q", sc)
+	}
+	s.keys("Enter")
+	s.waitFor("\npasted\n$")
+	want := regexp.MustCompile(`#\d+ st=000 cwd=[^\n]*\necho pasted\n`)
+	var b []byte
+	for range 100 {
+		if b, _ = os.ReadFile(s.histfile()); want.Match(b) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !want.Match(b) {
+		t.Errorf("history file:\n%s", b)
+	}
+
+	s.clear()
+	s.tmux("set-buffer", "echo one\necho two")
+	s.tmux("paste-buffer", "-p", "-d")
+	s.waitFor("$ echo one\necho two")
+	if strings.Contains(s.screen(), "\none\n") {
+		t.Fatal("pasted lines ran before Enter")
+	}
+	s.keys("Enter")
+	s.waitFor("\none\ntwo\n$")
+	want = regexp.MustCompile(`#\d+ cwd=[^\n]*\necho one\n#\d+ st=000 cwd=[^\n]*\necho two\n`)
+	for range 100 {
+		if b, _ = os.ReadFile(s.histfile()); want.Match(b) {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if !want.Match(b) {
+		t.Errorf("history file:\n%s", b)
+	}
+}

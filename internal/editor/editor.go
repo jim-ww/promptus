@@ -165,8 +165,8 @@ const (
 
 // Edit takes over the terminal. bash has cleared the prompt's last line and
 // left the cursor at its column 0; prompt is the expanded prompt, line and
-// point readline's buffer, key an optional first key ("up", "down", "tab")
-// that started the editor. It returns the final line, the outcome, and an
+// point readline's buffer, key an optional first key ("up", "down", "tab",
+// "paste-start") that started the editor. It returns the final line, the outcome, and an
 // escape sequence that repaints the accepted line highlighted once readline
 // has redrawn it plain (for PS0).
 func (e *Editor) Edit(sh Shell, prompt, line string, point int, key string) (string, Outcome, string, error) {
@@ -289,6 +289,9 @@ func (e *Editor) dispatch(k Key) result {
 	if k.Name == "resize" {
 		e.cols, e.rows = e.tty.Size()
 		return resNone
+	}
+	if k.Name == "paste-start" {
+		return actions["bracketed-paste-begin"](e)
 	}
 	if e.recording && e.macroDepth == 0 {
 		e.recorded = append(e.recorded, k)

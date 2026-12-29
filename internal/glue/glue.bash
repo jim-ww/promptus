@@ -576,6 +576,7 @@ __promptus_unbind() {
 		bind -m "$km" '"\eOB": next-history'
 		bind -m "$km" '"\t": complete'
 		bind -m "$km" '"\C-r": reverse-search-history'
+		bind -m "$km" '"\e[200~": bracketed-paste-begin'
 	done
 	for m in "${__promptus_macros[@]}"; do
 		bind -m "${m%%$'\x1f'*}" "${m#*$'\x1f'}"
@@ -733,6 +734,7 @@ __promptus_init() {
 	__promptus_bind -x '"\C-x\C-_D": __promptus_edit down "$_"'
 	__promptus_bind -x '"\C-x\C-_T": __promptus_edit tab "$_"'
 	__promptus_bind -x '"\C-x\C-_R": __promptus_edit C-r "$_"'
+	__promptus_bind -x '"\C-x\C-_P": __promptus_edit paste-start "$_"'
 	__promptus_bind -f @KEYS_FILE@
 	__promptus_bind_widgets
 	__promptus_capture __promptus_bindx bind -X

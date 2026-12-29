@@ -23,6 +23,7 @@ const (
 	seqDown   = `\C-x\C-_D` // bind -x __promptus_edit down
 	seqTab    = `\C-x\C-_T` // bind -x __promptus_edit tab
 	seqSearch = `\C-x\C-_R` // bind -x __promptus_edit C-r
+	seqPaste  = `\C-x\C-_P` // bind -x __promptus_edit paste-start
 	// at the end of every macro: readline runs the rest of a macro in its
 	// next call, so this runs at the next prompt. Bound to set-mark (no
 	// visible effect); to bind -x __promptus_next when the editor leaves a
@@ -82,6 +83,7 @@ func inputrc() string {
 		{[]string{`\e[B`, `\eOB`}, seqDown},
 		{[]string{`\t`}, seqTab},
 		{[]string{`\C-r`}, seqSearch},
+		{[]string{`\e[200~`}, seqPaste},
 	} {
 		for _, key := range k.keys {
 			b.WriteString(`"` + key + `": "` + k.seq + seqAccept + seqNext + `"` + "\n")

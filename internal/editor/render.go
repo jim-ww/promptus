@@ -195,6 +195,9 @@ func (e *Editor) cancelled() {
 // line plain and moved to the next row: it moves up over those rows and
 // repaints them highlighted.
 func (e *Editor) overlay() string {
+	if strings.Contains(string(e.buf), "\n") {
+		return "" // PS0 expands once per command in a multi-line buffer
+	}
 	l := e.content("")
 	n := l.rows()
 	if n >= e.rows {

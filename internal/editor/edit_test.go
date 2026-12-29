@@ -179,6 +179,9 @@ func TestEditPS0(t *testing.T) {
 	if !strings.Contains(got.ps0, "echo") {
 		t.Errorf("PS0 overlay %q", got.ps0)
 	}
+	if got := runEdit(t, Shell{}, nil, "", "", "\x1b[200~echo a\necho b\x1b[201~\r"); got.line != "echo a\necho b" || got.ps0 != "" {
+		t.Errorf("multi-line PS0 overlay %q for %q", got.ps0, got.line)
+	}
 	got = runEdit(t, Shell{Continued: true}, nil, "", "", "done\r")
 	if got.line != "done" {
 		t.Errorf("got %q", got.line)
