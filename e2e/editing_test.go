@@ -29,6 +29,15 @@ func TestSuggestion(t *testing.T) {
 	s.waitFor("$ echo suggested\nsuggested\n$")
 }
 
+func TestSuggestionSkipsFailed(t *testing.T) {
+	s := start(t, opts{})
+	s.run("ls .")
+	s.run("ls asdfasdasda")
+	s.clear()
+	s.typ("ls")
+	s.waitLast("$ ls .")
+}
+
 func TestTabListsDirectory(t *testing.T) {
 	s := start(t, opts{})
 	for _, f := range []string{"alpha.txt", "beta.txt"} {

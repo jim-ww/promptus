@@ -83,6 +83,35 @@ func TestSuggest(t *testing.T) {
 	}
 }
 
+func TestSuggestFailed(t *testing.T) {
+	for _, filler := range []int{0, 1000} { // ranked candidates, then the scan
+		h := New(filepath.Join(t.TempDir(), "history"))
+		for i := range filler {
+			h.Append(Entry{Cmd: fmt.Sprintf("cmd %d", i), Cwd: "/r", Status: 1})
+		}
+		for _, tt := range []struct {
+			status int
+			want   string
+		}{
+			{0, "cmd x"},
+			{-1, "cmd x"}, // unknown
+			{1, ""},
+			{2, ""},
+			{127, ""},
+			{128, ""},      // git's fatal errors
+			{130, "cmd x"}, // Ctrl-C
+			{143, "cmd x"},
+			{255, ""},
+			{0, "cmd x"}, // succeeded since
+		} {
+			h.Append(Entry{Cmd: "cmd x", Cwd: "/r", Status: tt.status})
+			if got, _ := h.Suggest("cmd", "/r"); got != tt.want {
+				t.Errorf("filler %d, status %d: got %q, want %q", filler, tt.status, got, tt.want)
+			}
+		}
+	}
+}
+
 func TestLoadBash(t *testing.T) {
 	tests := []struct {
 		file       string

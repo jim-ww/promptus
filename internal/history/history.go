@@ -30,6 +30,12 @@ type Entry struct {
 	Prev   string // the command run before (not stored: the previous entry)
 }
 
+// failed reports an error exit. Commands ended by a signal (128+n), such as
+// a server stopped with Ctrl-C, did not fail; an unknown status is no failure.
+func (e *Entry) failed() bool {
+	return e.Status > 0 && (e.Status <= 128 || e.Status > 128+64)
+}
+
 type History struct {
 	path    string
 	offset  int64 // bytes of path already read
@@ -330,8 +336,8 @@ func (h *History) Prepare() {
 
 // Suggest returns the best history entry starting with prefix, newest
 // first within each rank: run in cwd after the session's previous command,
-// run in cwd, run after the previous command, any. Entries that failed with
-// "command not found" or refer to paths that no longer exist are skipped.
+// run in cwd, run after the previous command, any. Commands whose last
+// run failed or that refer to paths that no longer exist are skipped.
 func (h *History) Suggest(prefix, cwd string) (string, bool) {
 	if prefix == "" {
 		return "", false
@@ -354,7 +360,7 @@ func (h *History) suggest(prefix, cwd string) string {
 	after := func(e *Entry) bool { return prev != "" && e.Prev == prev }
 	// cheap checks first; paths are checked for entries that would win
 	matches := func(e *Entry) bool {
-		return e.Cmd != "" && len(e.Cmd) > len(prefix) && strings.HasPrefix(e.Cmd, prefix) && e.Status != 127
+		return e.Cmd != "" && len(e.Cmd) > len(prefix) && strings.HasPrefix(e.Cmd, prefix) && !e.failed()
 	}
 	lo := sort.SearchStrings(h.sorted, prefix)
 	if lo < len(h.sorted) && h.sorted[lo] == prefix {
@@ -378,7 +384,7 @@ func (h *History) suggest(prefix, cwd string) string {
 			if after(e) {
 				r++
 			}
-			if r <= bestRank || e.Status == 127 || !pathsExist(e.Cmd, cwd) {
+			if r <= bestRank || e.failed() || !pathsExist(e.Cmd, cwd) {
 				continue
 			}
 			if best, bestRank = e.Cmd, r; r == 3 {
