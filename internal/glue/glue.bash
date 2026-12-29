@@ -371,7 +371,7 @@ __promptus_edit() { # key lastarg
 	__promptus_edit_line "$st" "$1"
 	trap - INT
 	[[ $int ]] && eval "$int"
-	((kill)) && kill -INT $$
+	if ((kill)); then kill -INT $$; fi # not &&: the status 1 would end a set -e shell
 }
 
 __promptus_edit_line() { # status key

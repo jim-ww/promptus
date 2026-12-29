@@ -110,7 +110,7 @@ func TestCtrlC(t *testing.T) {
 }
 
 func TestShellOptions(t *testing.T) {
-	for _, o := range []string{"-u"} {
+	for _, o := range []string{"-u", "-e"} {
 		t.Run(o, func(t *testing.T) {
 			s := start(t, opts{after: "set " + o})
 			s.run("echo one")
