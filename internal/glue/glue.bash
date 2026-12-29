@@ -656,7 +656,7 @@ __promptus_init() {
 	__promptus_send keymapfile "" "$kmfile"
 	__promptus_send version "" "$BASH_VERSION ($MACHTYPE)"
 
-	__promptus_ready=0 __promptus_disabled=0 __promptus_cancelled=0 __promptus_cont=0 __promptus_rebind=0
+	__promptus_cmds= __promptus_ready=0 __promptus_disabled=0 __promptus_cancelled=0 __promptus_cont=0 __promptus_rebind=0
 	[[ ${PROMPTUS_AUTOCD-1} == 1 ]] && shopt -s autocd
 	# bash 5.3: the user's DEBUG trap is off from the start of PROMPT_COMMAND
 	# until PS0 restores it before the command runs, so it does not run for

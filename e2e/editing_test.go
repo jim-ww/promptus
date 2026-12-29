@@ -109,6 +109,23 @@ func TestCtrlC(t *testing.T) {
 	s.waitFor("^C\n$ echo after\nafter\n$")
 }
 
+func TestShellOptions(t *testing.T) {
+	for _, o := range []string{"-u"} {
+		t.Run(o, func(t *testing.T) {
+			s := start(t, opts{after: "set " + o})
+			s.run("echo one")
+			s.run("echo two")
+			s.waitFor("$ echo one\none\n$ echo two\ntwo\n$")
+		})
+	}
+}
+
+func TestLineWithSubstitution(t *testing.T) {
+	s := start(t, opts{})
+	s.run("echo $(echo a) f")
+	s.waitFor("$ echo $(echo a) f\na f\n$")
+}
+
 func TestIntTrapKept(t *testing.T) {
 	s := start(t, opts{after: `trap 'echo "it is" mine' INT`})
 	s.run("echo one")
