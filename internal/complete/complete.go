@@ -173,6 +173,16 @@ func context(line []rune, start int) (cmdPos bool, cmd string) {
 			continue
 		}
 		j := wordStart(line, i)
+		for j > 0 && line[j-1] == ')' { // a substitution is part of the word
+			open := openParen(line, j-1)
+			if open < 1 || !strings.ContainsRune("$<>", line[open-1]) {
+				break
+			}
+			j = wordStart(line, open-1)
+		}
+		if j == i { // the ) of a subshell, a case pattern or f()
+			return cmd == "", cmd
+		}
 		w := string(line[j:i])
 		if w == "sudo" || w == "env" || w == "exec" || w == "command" || w == "time" || w == "nohup" {
 			if cmd == "" {
@@ -184,6 +194,21 @@ func context(line []rune, start int) (cmdPos bool, cmd string) {
 		}
 		i = j
 	}
+}
+
+// openParen is the index of the ( that the ) at i closes, -1 without one.
+func openParen(line []rune, i int) int {
+	for depth := 0; i >= 0; i-- {
+		switch line[i] {
+		case ')':
+			depth++
+		case '(':
+			if depth--; depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
 }
 
 // users completes a user name, as ~user/ after a ~.

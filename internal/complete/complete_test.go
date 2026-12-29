@@ -106,6 +106,30 @@ func TestCompleteInner(t *testing.T) {
 	}
 }
 
+func TestContextAfterParen(t *testing.T) {
+	for line, want := range map[string]struct {
+		cmdPos bool
+		cmd    string
+	}{
+		"echo $(date) ":        {false, "echo"},
+		"cd $(f $(g) h) ":      {false, "cd"},
+		"diff <(a) >(b) ":      {false, "diff"},
+		"$(which ls) ":         {false, "$(which ls)"},
+		"(cd /) ":              {true, ""},
+		"f() ":                 {true, ""},
+		"case x in x) ":        {true, ""},
+		"case x in x) ls ":     {false, "ls"},
+		") ":                   {true, ""},
+		"echo a\\) ":           {false, "echo"},
+		"x=$(date) ":           {true, ""},
+		"echo a$(b)c$(d) $(e)": {false, "echo"},
+	} {
+		if cmdPos, cmd := context([]rune(line), len(line)); cmdPos != want.cmdPos || cmd != want.cmd {
+			t.Errorf("%q: got %v %q, want %v %q", line, cmdPos, cmd, want.cmdPos, want.cmd)
+		}
+	}
+}
+
 func TestCommonPrefix(t *testing.T) {
 	c := []Candidate{{Insert: "docs/"}, {Insert: "docker "}}
 	if got := CommonPrefix(c); got != "doc" {
