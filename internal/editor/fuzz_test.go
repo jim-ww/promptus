@@ -76,10 +76,11 @@ func FuzzEditor(f *testing.F) {
 	for _, s := range []string{
 		"echo hi\x1b[A\x1b[B\t\t\r", "\x12fo\x7f\x1b", "a b\x1bb\x1bt\x17\x19\x1by\x1f", "\x1b0dwP..u/ab\rnN",
 		"ls \t\t\x1b[Z\x1b[D\x07", "\x1b9\x1b9x\x18(ab\x18)\x18e", "\x1b.\x1b.\x1b-\x1b.", "v\x1bRabc\x7f\x7f\x1b3G5|", "é中\x02\x14",
-		"echo $(date) f",                     // completion context after a )
-		"ab\x1b66666666666666666b",           // a huge count
-		"\x1b.\x18(\x1b.\x15\x1b.\x18)\x18e", // yank-last-arg in a macro
-		"x\x1bT.T..\x7f.T..\x7f.",            // redo within a redo
+		"echo $(date) f",                                                // completion context after a )
+		"ab\x1b66666666666666666b",                                      // a huge count
+		"\x1b.\x18(\x1b.\x15\x1b.\x18)\x18e",                            // yank-last-arg in a macro
+		"x\x1bT.T..\x7f.T..\x7f.",                                       // redo within a redo
+		"\x18(\x18ea\x18e\x18e\x18e\x18e\x18e\x18e\x18e\x18e\x18)\x18e", // a macro that runs itself
 	} {
 		f.Add([]byte(s), byte(80))
 		f.Add([]byte(s), byte(81))

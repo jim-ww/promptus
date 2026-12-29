@@ -69,6 +69,7 @@ type Editor struct {
 	yank       []rune // last killed or yanked text
 	selfInsert bool   // the current key inserted itself
 	macroDepth int
+	replayed   int // keys replayed for the typed key
 
 	// readline state
 	killRing   [][]rune // newest first
@@ -463,9 +464,15 @@ func (e *Editor) replay(keys []Key) result {
 	if e.macroDepth > 8 { // a macro that runs itself
 		return resNone
 	}
+	if e.macroDepth == 0 {
+		e.replayed = 0
+	}
 	e.macroDepth++
 	defer func() { e.macroDepth-- }()
 	for i, k := range append([]Key{}, keys...) {
+		if e.replayed++; e.replayed > 100000 { // one that runs itself more than once
+			return resNone
+		}
 		if i > 0 {
 			e.lastKill, e.lastFn = e.thisKill, e.thisFn
 			e.thisKill, e.thisFn = false, ""
