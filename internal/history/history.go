@@ -482,15 +482,23 @@ func (h *History) Entries() []Entry {
 	return out
 }
 
-// pathsExist checks the arguments that look like paths.
+// pathsExist checks the arguments that are paths of files. Others with a
+// slash are not checked: URLs, branches (origin/main), patterns (./...),
+// and relative names whose first directory does not exist either.
 func pathsExist(cmd, cwd string) bool {
-	if strings.ContainsAny(cmd, "\n'\"$`") {
+	if strings.ContainsAny(cmd, "\n'\"$`\\") {
 		return true // not worth guessing at quoting and expansions
 	}
-	f := strings.Fields(cmd)
+	f := strings.FieldsFunc(cmd, func(r rune) bool { return strings.ContainsRune(" \t;&|<>()", r) })
 	for _, w := range f[min(1, len(f)):] {
-		if strings.HasPrefix(w, "-") || !strings.ContainsAny(w, "/") {
+		first, rest, slash := strings.Cut(w, "/")
+		if !slash || strings.HasPrefix(w, "-") || strings.ContainsAny(w, "*?[{:") || strings.Contains(w, "...") {
 			continue
+		}
+		if first != "" && first != "~" && rest != "" {
+			if _, err := os.Lstat(paths.Abs(first, cwd)); err != nil {
+				continue
+			}
 		}
 		if _, err := os.Lstat(paths.Abs(w, cwd)); err != nil {
 			return false

@@ -83,6 +83,36 @@ func TestSuggest(t *testing.T) {
 	}
 }
 
+func TestPathsExist(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "src"), 0o700)
+	os.WriteFile(filepath.Join(dir, "src", "a.c"), nil, 0o600)
+	for cmd, want := range map[string]bool{
+		"cat src/a.c":                   true,
+		"cat src/gone.c":                false,
+		"cat ./gone":                    false,
+		"cat ../gone":                   false,
+		"ls /nonexistent/x":             false,
+		"ls ~/nonexistent-dir/x":        false,
+		"cd gone/":                      false,
+		"cat src/a.c; ls":               true,
+		"(cat src/a.c)":                 true,
+		"cat src/gone.c; ls":            false,
+		"make 2>/dev/null":              true,
+		"go test ./...":                 true,
+		"go test ./src/...":             true,
+		"ls src/*.go":                   true,
+		"curl https://example.org/a":    true,
+		"git log origin/main":           true,
+		"docker run -v /gone:/b user/i": true,
+		"sed s/a/b/ f":                  true,
+	} {
+		if got := pathsExist(cmd, dir); got != want {
+			t.Errorf("%q: got %v", cmd, got)
+		}
+	}
+}
+
 func TestSuggestFailed(t *testing.T) {
 	for _, filler := range []int{0, 1000} { // ranked candidates, then the scan
 		h := New(filepath.Join(t.TempDir(), "history"))
