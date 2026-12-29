@@ -133,7 +133,7 @@ func (e *Editor) viKey(k Key) result {
 	name := e.viBinding(k)
 	if name == "vi-arg-digit" || k.Rune >= '1' && k.Rune <= '9' && (name == "" || name == "vi-arg-digit") ||
 		k.Rune == '0' && v.count > 0 {
-		v.count = v.count*10 + int(k.Rune-'0')
+		v.count = min(v.count*10+int(k.Rune-'0'), maxArg)
 		v.countKeys = append(v.countKeys, k)
 		return resNone
 	}
@@ -424,7 +424,7 @@ func (e *Editor) viRedo(explicit bool, n int) result {
 // the motion covers.
 func (e *Editor) viMotion(r, ch rune) {
 	v := &e.vi
-	n := max(v.count, 1) * max(v.opCount, 1)
+	n := min(max(v.count, 1)*max(v.opCount, 1), maxArg)
 	target, inclusive, ok := e.viTarget(r, ch, n)
 	if !ok {
 		v.op, v.opCount, v.count = 0, 0, 0

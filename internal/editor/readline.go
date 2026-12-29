@@ -110,11 +110,14 @@ var opposite = map[string]string{
 	"shell-forward-word": "shell-backward-word", "shell-backward-word": "shell-forward-word",
 }
 
+// maxArg limits numeric arguments, as readline does (misc.c _rl_arg_overflow).
+const maxArg = 1000000
+
 // argument handles digit-argument (M-0..M-9, M--) and universal-argument.
 func (e *Editor) argument(name string, k Key) result {
 	if name == "universal-argument" {
 		if e.arg.set {
-			e.arg.n *= 4
+			e.arg.n = min(e.arg.n*4, maxArg)
 		} else {
 			e.arg.n, e.arg.set = 4, true
 		}
@@ -131,7 +134,7 @@ func (e *Editor) argument(name string, k Key) result {
 		if !e.arg.digits {
 			e.arg.n = 0
 		}
-		e.arg.n = e.arg.n*10 + int(d[0]-'0')
+		e.arg.n = min(e.arg.n*10+int(d[0]-'0'), maxArg)
 		e.arg.set, e.arg.digits = true, true
 	}
 	return resNone
