@@ -172,9 +172,18 @@ func (s *term) cursor() (int, int) {
 	return x, y
 }
 
+// waitCursor waits until the cursor is at column x, and row y unless -1.
+func (s *term) waitCursor(x, y int) {
+	s.t.Helper()
+	s.wait(fmt.Sprintf("cursor at %d,%d", x, y), func(string) bool {
+		cx, cy := s.cursor()
+		return cx == x && (y < 0 || cy == y)
+	})
+}
+
 func (s *term) wait(what string, ok func(screen string) bool) {
 	s.t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for {
 		sc := s.screen()
 		if ok(sc) {

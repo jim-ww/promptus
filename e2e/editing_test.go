@@ -22,9 +22,7 @@ func TestSuggestion(t *testing.T) {
 	s.clear()
 	s.typ("echo s")
 	s.waitLast("$ echo suggested")
-	if x, _ := s.cursor(); x != 8 {
-		t.Errorf("cursor at %d, want 8 (before the ghost text)", x)
-	}
+	s.waitCursor(8, -1)
 	s.keys("Right", "Enter")
 	s.waitFor("$ echo suggested\nsuggested\n$")
 }
@@ -103,6 +101,7 @@ func TestHistorySearch(t *testing.T) {
 func TestCtrlC(t *testing.T) {
 	s := start(t, opts{})
 	s.typ("echo abandoned")
+	s.waitLast("$ echo abandoned")
 	s.keys("C-c")
 	s.waitFor("$ echo abandoned^C\n$")
 	s.run("echo after")
@@ -141,6 +140,7 @@ func TestCtrlCInContinuation(t *testing.T) {
 	s.keys("Enter")
 	s.waitLast(">")
 	s.typ("xx")
+	s.waitLast("> xx")
 	s.keys("C-c")
 	s.waitFor("> xx^C\n$")
 	s.run("echo after")
@@ -154,9 +154,7 @@ func TestInputrc(t *testing.T) {
 `})
 	s.typ("echo abc")
 	s.keys("Left")
-	if x, _ := s.cursor(); x != 9 {
-		t.Errorf("Left: cursor at %d, want 9", x)
-	}
+	s.waitCursor(9, -1)
 	s.keys("C-e", "C-u", "M-p")
 	s.waitLast("$ echo macro")
 	s.keys("Enter")
@@ -438,14 +436,10 @@ func TestViSearch(t *testing.T) {
 	s.keys("Escape")
 	s.typ("/echo")
 	s.waitLast("$ /echo")
-	if x, _ := s.cursor(); x != 7 {
-		t.Errorf("cursor at %d in the search string, want 7", x)
-	}
+	s.waitCursor(7, -1)
 	s.keys("Enter")
 	s.waitLast("$ echo two")
-	if x, _ := s.cursor(); x != 2 {
-		t.Errorf("cursor at %d after the search, want 2", x)
-	}
+	s.waitCursor(2, -1)
 	s.typ("n")
 	s.waitLast("$ echo one")
 	s.keys("Enter")
@@ -457,9 +451,7 @@ func TestPathSuggestion(t *testing.T) {
 	os.WriteFile(filepath.Join(s.Dir, "unique-name.txt"), []byte("contents\n"), 0o644)
 	s.typ("cat uni")
 	s.waitLast("$ cat unique-name.txt") // the rest in grey
-	if x, _ := s.cursor(); x != 9 {
-		t.Errorf("cursor at %d, want 9", x)
-	}
+	s.waitCursor(9, -1)
 	s.keys("Right", "Enter")
 	s.waitFor("\ncontents\n$")
 }

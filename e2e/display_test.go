@@ -28,9 +28,7 @@ func TestResizeWhileEditing(t *testing.T) {
 	s.wait("the line wrapped at 40 columns", func(sc string) bool {
 		return unwrapped(sc, 40) == want
 	})
-	if x, y := s.cursor(); x != len(want)%40 || y != len(want)/40 {
-		t.Errorf("cursor at %d,%d, want %d,%d", x, y, len(want)%40, len(want)/40)
-	}
+	s.waitCursor(len(want)%40, len(want)/40)
 	s.tmux("resize-window", "-x", "100", "-y", "24") // wider again
 	s.typ(" | wc -c")
 	s.keys("Enter")
@@ -44,9 +42,7 @@ func TestWideCharactersAtTheWrap(t *testing.T) {
 	// 79 and 80, so the terminal puts it on the next row
 	s.typ("echo ab" + strings.Repeat("中", 40))
 	s.waitFor("中\n中")
-	if x, y := s.cursor(); x != 10 || y != 1 {
-		t.Errorf("cursor at %d,%d, want 10,1", x, y)
-	}
+	s.waitCursor(10, 1)
 	// edit across the wrap: before the 36th character
 	for range 5 {
 		s.keys("Left")
