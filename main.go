@@ -495,7 +495,7 @@ func (s *session) programmable(r complete.Request) complete.Result {
 	for try := 0; ; try++ {
 		fields := append([]string{r.Cmd, r.Text, r.Prev, r.Line}, r.Words...)
 		var ok bool
-		if m, ok = s.call("pcomp", strings.Join(fields, "\x1f"), strconv.Itoa(r.Point), strconv.Itoa(r.CWord), r.Steps); !ok {
+		if m, ok = s.call("pcomp", strings.Join(fields, "\x1f"), strconv.Itoa(r.CompPoint()), strconv.Itoa(r.CWord), r.Steps); !ok {
 			return complete.Result{}
 		}
 		if flags = arg(m, 0); flags != "alias" {

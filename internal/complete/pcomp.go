@@ -6,6 +6,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 // Programmable completion: the parts of bash's algorithm that decide what a
@@ -20,7 +21,7 @@ type Request struct {
 	Text      string   // word being completed (readline's text), $2
 	Prev      string   // previous word, $3
 	Line      string   // COMP_LINE: the current command
-	Point     int      // COMP_POINT: cursor offset in Line
+	Point     int      // cursor offset in Line
 	Words     []string // COMP_WORDS
 	CWord     int      // COMP_CWORD
 	TextStart int      // rune index in the buffer where Text starts
@@ -140,6 +141,12 @@ func Prepare(buf []rune, pos int, breaks string) (Request, bool) {
 	}
 	r.split(breaks)
 	return r, true
+}
+
+// CompPoint is COMP_POINT: Point in characters (pcomplete.c
+// bind_compfunc_variables).
+func (r Request) CompPoint() int {
+	return utf8.RuneCountInString(r.Line[:min(max(r.Point, 0), len(r.Line))])
 }
 
 // split sets the words of the line, the current one and the one before it
