@@ -44,6 +44,16 @@ func rlEditor(t *testing.T, line string, hist ...string) *Editor {
 	return e
 }
 
+func TestYankLastArgInMacro(t *testing.T) {
+	e := rlEditor(t, "x ", "cat first", "cat second")
+	for _, k := range keys("<C-x>(<M-.><C-a><M-.><C-x>)<C-x>e") {
+		e.handle(k)
+	}
+	if got := string(e.buf); got != "secondsecondsecondx second" {
+		t.Errorf("got %q", got)
+	}
+}
+
 func TestReadlineFunctions(t *testing.T) {
 	tests := []struct {
 		name, line string

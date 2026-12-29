@@ -461,7 +461,11 @@ func (e *Editor) replay(keys []Key) result {
 	}
 	e.macroDepth++
 	defer func() { e.macroDepth-- }()
-	for _, k := range append([]Key{}, keys...) {
+	for i, k := range append([]Key{}, keys...) {
+		if i > 0 {
+			e.lastKill, e.lastFn = e.thisKill, e.thisFn
+			e.thisKill, e.thisFn = false, ""
+		}
 		if r := e.dispatch(k); r != resNone {
 			return r
 		}
