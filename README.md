@@ -48,8 +48,11 @@ are picked up at the next prompt.
   Files are listed for any command; if no name starts with the word, those
   containing it are.
 - **Up/Down**: search history for entries containing what you typed.
-- **History** follows `HISTCONTROL`, `HISTIGNORE` and `set +o history`;
-  without a `HISTFILE` commands are kept for the session only.
+- **History** is bash's own `HISTFILE`. promptus adds the exit status and
+  directory to its `#timestamp` lines; `HISTCONTROL`, `HISTIGNORE` and
+  `set +o history` work as in bash. Each command takes two lines, so
+  `HISTFILESIZE` counts both. Without a `HISTFILE`, commands are remembered
+  for the session only.
 - **Ctrl-R**: fuzzy history search.
 - **Ctrl-Backspace**: deletes a word.
 - **autocd**: type a directory name to `cd` into it.

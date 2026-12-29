@@ -13,7 +13,7 @@ import (
 
 var benchWords = strings.Fields("git status commit -m ls -la cd docs go test ./... nix build grep -rn TODO internal echo hello make docker run kubectl get pods")
 
-// benchStore writes a store of n entries in a few directories.
+// benchStore writes a file of n entries in a few directories.
 func benchStore(b *testing.B, n int) string {
 	r := rand.New(rand.NewSource(1))
 	var sb strings.Builder
@@ -22,7 +22,7 @@ func benchStore(b *testing.B, n int) string {
 		for j := 0; j < 1+r.Intn(6); j++ {
 			w = append(w, benchWords[r.Intn(len(benchWords))])
 		}
-		fmt.Fprintf(&sb, "%d\t0\t/home/u/p%d\t%s %d\n", 1790000000+i, r.Intn(20), strings.Join(w, " "), i)
+		fmt.Fprintf(&sb, "#%d st=000 cwd=/home/u/p%d\n%s %d\n", 1790000000+i, r.Intn(20), strings.Join(w, " "), i)
 	}
 	path := filepath.Join(b.TempDir(), "history")
 	os.WriteFile(path, []byte(sb.String()), 0o600)

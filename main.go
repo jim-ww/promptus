@@ -88,7 +88,6 @@ type session struct {
 	cmds           commandSet
 	vars           []string
 	pending        *history.Entry // accepted line, waiting for its exit status
-	noStore        bool           // pending stays in memory
 
 	widgetKeys map[string]int // user bind -x widgets: key sequence → index in widgetCmds
 	widgetCmds []string
@@ -113,10 +112,10 @@ func runEditor() error {
 	}
 	s := &session{
 		conn: proto.New(os.Stdin, os.Stdout),
-		hist: history.New(filepath.Join(stateDir(), "history")),
+		hist: history.New(""),
 	}
+	s.hist.Lock = filepath.Join(runtimeDir(), "history.lock")
 	s.ed = editor.New(t, s.hist)
-	defer s.flushPending(-1)
 	s.conn.Send("ready", "") // handles SIGINT from here on
 	if err := s.conn.Flush(); err != nil {
 		return err
@@ -158,10 +157,14 @@ func runEditor() error {
 			if m.Body != "" { // empty: unchanged
 				s.cmds.setShell(splitLines(m.Body), arg(m, 0) == "1")
 			}
-		case "forget": // bash's settings keep the accepted line out of the history
-			s.pending = nil
-		case "nostore": // no history file
-			s.noStore = true
+		case "histbegin": // the last command ended; bash is about to write it
+			if err := s.saveHistory(m); err != nil {
+				return nil
+			}
+		case "histlast": // the same without a history file
+			s.loadedHistory()
+			s.hist.SetFile("", s.histTimestamps)
+			s.hist.Remember(historyText(m.Body), s.takePending(arg(m, 0)))
 		case "edit":
 			if err := s.edit(m); err != nil {
 				return err
@@ -172,22 +175,14 @@ func runEditor() error {
 
 func (s *session) edit(m proto.Msg) error {
 	point, _ := strconv.Atoi(arg(m, 0))
-	status, _ := strconv.Atoi(arg(m, 1))
-	vi := arg(m, 2) == "vi"
-	key := arg(m, 3)
+	vi := arg(m, 1) == "vi"
+	key := arg(m, 2)
 	if key == "-" {
 		key = ""
 	}
-	cont := arg(m, 4) == "1" // a line of a command bash is still reading
-	start, _ := strconv.ParseInt(arg(m, 5), 10, 64)
-	if s.histLoaded == nil {
-		s.loadHistory()
-	}
-	<-s.histLoaded
-	if !cont {
-		s.flushPending(status)
-	}
-
+	cont := arg(m, 3) == "1" // a line of a command bash is still reading
+	start, _ := strconv.ParseInt(arg(m, 4), 10, 64)
+	s.loadedHistory()
 	s.hist.Refresh()
 	s.vars = nil
 
@@ -239,12 +234,11 @@ func (s *session) edit(m proto.Msg) error {
 	switch out {
 	case editor.Accept:
 		if cont {
-			if s.pending != nil { // one entry for the whole command
+			if s.pending != nil {
 				s.pending.Cmd += "\n" + line
 			}
 		} else if strings.TrimSpace(line) != "" {
 			s.pending = &history.Entry{Cmd: line, Cwd: s.cwd, Time: time.Now().Unix(), Status: -1}
-			s.noStore = false
 		}
 		s.conn.Send("ps0", ps0)
 		if s.ed.Next != "" {
@@ -252,9 +246,6 @@ func (s *session) edit(m proto.Msg) error {
 		}
 		s.conn.Send("accept", line)
 	case editor.Cancel:
-		if cont {
-			s.flushPending(130) // bash discards the command
-		}
 		s.conn.Send("cancel", "")
 	case editor.EOF:
 		s.conn.Send("eof", "")
@@ -262,20 +253,61 @@ func (s *session) edit(m proto.Msg) error {
 	return s.conn.Flush()
 }
 
-// loadHistory reads bash's history and the store in the background.
+// loadHistory reads bash's history file in the background.
 func (s *session) loadHistory() {
 	s.histLoaded = make(chan struct{})
 	go func() {
 		defer close(s.histLoaded)
-		s.hist.LoadBash(s.histfile, s.histTimestamps) // older than the store's entries
+		s.hist.SetFile(s.histfile, s.histTimestamps)
 		s.hist.Refresh()
-		if s.hist.NeedsCompact() {
-			if err := s.hist.Compact(); err != nil {
-				log.Print(err)
-			}
-		}
 		s.hist.Prepare()
 	}()
+}
+
+// loadedHistory waits for loadHistory.
+func (s *session) loadedHistory() {
+	if s.histLoaded == nil {
+		s.loadHistory()
+	}
+	<-s.histLoaded
+}
+
+// saveHistory lets bash append the last command to its history file and
+// adds its status and directory. The glue waits for both replies.
+func (s *session) saveHistory(m proto.Msg) error {
+	s.loadedHistory()
+	s.hist.SetFile(m.Body, s.histTimestamps)
+	unlock := s.hist.Begin()
+	defer unlock()
+	if _, ok := s.call("histend", ""); !ok {
+		return nil // Ctrl-C in bash
+	}
+	if err := s.hist.Commit(s.takePending(arg(m, 0))); err != nil {
+		log.Print(err)
+	}
+	unlock()
+	s.conn.Send("hist", "")
+	return s.conn.Flush()
+}
+
+// takePending is the last accepted line with its exit status.
+func (s *session) takePending(status string) history.Entry {
+	e := history.Entry{Cwd: s.cwd, Time: time.Now().Unix()}
+	if s.pending != nil {
+		e, s.pending = *s.pending, nil
+	}
+	e.Status, _ = strconv.Atoi(status)
+	return e
+}
+
+// historyText is the command in a line of bash's history builtin: a number,
+// "*" if the entry was modified, and the command.
+func historyText(line string) string {
+	line = strings.TrimLeft(strings.TrimLeft(line, " "), "0123456789")
+	if len(line) < 2 {
+		return ""
+	}
+	return line[2:]
 }
 
 // loadKeymap builds the editor's bindings from bash's readline keymap for
@@ -541,22 +573,6 @@ func (s *session) loadVars() []string {
 	return s.vars
 }
 
-// flushPending adds the previous accepted line to the history, now that its
-// exit status is known.
-func (s *session) flushPending(status int) {
-	if s.pending == nil {
-		return
-	}
-	s.pending.Status = status
-	s.hist.Add(*s.pending)
-	if !s.noStore {
-		if err := s.hist.Append(*s.pending); err != nil {
-			log.Print(err)
-		}
-	}
-	s.pending = nil
-}
-
 func (s *session) isCommand(name string) bool {
 	if s.cmds.has(name) {
 		return true
@@ -699,14 +715,6 @@ func runtimeDir() string {
 		return filepath.Join(d, "promptus")
 	}
 	return filepath.Join(os.TempDir(), fmt.Sprintf("promptus-%d", os.Getuid()))
-}
-
-func stateDir() string {
-	if d := os.Getenv("XDG_STATE_HOME"); d != "" {
-		return filepath.Join(d, "promptus")
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".local", "state", "promptus")
 }
 
 func usage() {

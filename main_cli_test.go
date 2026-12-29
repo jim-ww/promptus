@@ -94,22 +94,14 @@ func TestPersistExe(t *testing.T) {
 
 func TestDirs(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", "/run/u")
-	t.Setenv("XDG_STATE_HOME", "/state")
 	if got := runtimeDir(); got != "/run/u/promptus" {
 		t.Errorf("runtimeDir %q", got)
 	}
-	if got := stateDir(); got != "/state/promptus" {
-		t.Errorf("stateDir %q", got)
-	}
 	t.Setenv("XDG_RUNTIME_DIR", "")
-	t.Setenv("XDG_STATE_HOME", "")
 	t.Setenv("HOME", "/home/u")
 	t.Setenv("XDG_CACHE_HOME", "")
 	if got := runtimeDir(); got != "/home/u/.cache/promptus" {
 		t.Errorf("runtimeDir without XDG_RUNTIME_DIR: %q", got)
-	}
-	if got := stateDir(); got != "/home/u/.local/state/promptus" {
-		t.Errorf("stateDir without XDG_STATE_HOME: %q", got)
 	}
 	t.Setenv("HOME", "")
 	if got := runtimeDir(); !strings.HasPrefix(got, os.TempDir()+"/promptus-") {

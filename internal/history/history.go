@@ -1,23 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
-// Package history keeps the command history used for autosuggestions and
-// history search: bash's HISTFILE (read once) plus promptus' own store with
-// cwd, time and exit status per entry, shared between sessions.
-//
-// Store format: one entry per line, tab-separated fields
-// time, status, cwd, command; cwd and command escaped (\\, \t, \n).
-// Status -1 means unknown. The file is append-only; each entry is one write.
+// Package history reads bash's history file for autosuggestions and history
+// search. bash writes the file; promptus adds the exit status and directory
+// of its commands to their timestamp lines (file.go).
 package history
 
 import (
-	"bytes"
-	"io"
 	"os"
-	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
-	"time"
 
 	"github.com/jim-ww/promptus/internal/paths"
 )
@@ -28,6 +19,7 @@ type Entry struct {
 	Time   int64
 	Status int
 	Prev   string // the command run before (not stored: the previous entry)
+	info   int64  // offset of the info line in the file, plus one; 0 without a status there
 }
 
 // failed reports an error exit. Commands ended by a signal (128+n), such as
@@ -37,16 +29,14 @@ func (e *Entry) failed() bool {
 }
 
 type History struct {
-	path    string
-	offset  int64 // bytes of path already read
-	entries []Entry
-	index   map[string]int    // cmd → position in entries
-	sorted  []string          // distinct commands, sorted, for prefix lookups
-	cwds    map[string]string // interned directories
-	byCwd   map[string][]int  // positions in entries by directory, oldest first
-	byPrev  map[string][]int  // positions in entries by previous command, oldest first; built by Prepare
+	Lock string // lock file shared by the sessions
 
-	storeLines int // entries in the store file
+	file
+	entries []Entry
+	index   map[string]int   // cmd → position in entries
+	sorted  []string         // distinct commands, sorted, for prefix lookups
+	byCwd   map[string][]int // positions in entries by directory, oldest first
+	byPrev  map[string][]int // positions in entries by previous command, oldest first; built by Prepare
 
 	lastAdded   string // for Prev of entries read from files
 	sessionLast string // the session's last command (Add)
@@ -59,189 +49,17 @@ type suggestion struct {
 	valid                     bool
 }
 
+// New is the history in bash's history file at path; "" for none.
 func New(path string) *History {
-	return &History{path: path, index: map[string]int{}, cwds: map[string]string{}, byCwd: map[string][]int{}}
+	h := &History{file: file{path: path}}
+	h.reset()
+	return h
 }
 
-// LoadBash imports bash's history file; its entries are older than the
-// store's. Follows readline's read_history (histfile.c): "#<digits>" lines are
-// timestamps; when the file starts with one and bash writes timestamps
-// (HISTTIMEFORMAT set), a line not preceded by a timestamp continues the
-// previous entry. Otherwise every line is an entry and blank lines are skipped.
-func (h *History) LoadBash(path string, writeTimestamps bool) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return
-	}
-	isTS := func(l string) bool { return len(l) > 1 && l[0] == '#' && l[1] >= '0' && l[1] <= '9' }
-	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
-	multiline := len(lines) > 0 && isTS(lines[0]) && writeTimestamps
-	var out []Entry
-	var ts int64
-	haveTS := false
-	for _, line := range lines {
-		line = strings.TrimSuffix(line, "\r")
-		if isTS(line) {
-			ts, _ = strconv.ParseInt(strings.Fields(line[1:])[0], 10, 64)
-			haveTS = true
-			continue
-		}
-		if line == "" && !multiline {
-			continue
-		}
-		if !haveTS && multiline && len(out) > 0 {
-			out[len(out)-1].Cmd += "\n" + line
-			continue
-		}
-		e := Entry{Cmd: line, Status: -1}
-		if haveTS {
-			e.Time = ts
-		}
-		out = append(out, e)
-		haveTS = false
-	}
-	for _, e := range out {
-		h.add(e)
-	}
-}
-
-// Refresh reads entries appended to the store since the last call, including
-// those of other sessions.
-func (h *History) Refresh() {
-	f, err := os.Open(h.path)
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	if st, err := f.Stat(); err == nil && st.Size() < h.offset {
-		h.offset = 0 // compacted by another session; duplicates are merged by add
-	}
-	if _, err := f.Seek(h.offset, io.SeekStart); err != nil {
-		return
-	}
-	b, err := io.ReadAll(f)
-	if err != nil {
-		return
-	}
-	// entries are substrings of one string: no allocation per line
-	data := string(b[:bytes.LastIndexByte(b, '\n')+1]) // a partial last line is read again next time
-	h.offset += int64(len(data))
-	if len(h.index) == 0 {
-		n := strings.Count(data, "\n")
-		h.index = make(map[string]int, n)
-		h.entries = make([]Entry, 0, n)
-	}
-	for len(data) > 0 {
-		i := strings.IndexByte(data, '\n')
-		line := data[:i]
-		data = data[i+1:]
-		h.storeLines++
-		if e, ok := parse(line); ok {
-			if c, ok := h.cwds[e.Cwd]; ok {
-				e.Cwd = c
-			} else {
-				h.cwds[e.Cwd] = e.Cwd
-			}
-			h.add(e)
-		}
-	}
-}
-
-// NeedsCompact reports whether the store has accumulated many duplicates.
-func (h *History) NeedsCompact() bool {
-	return h.storeLines > 2*len(h.index)+1000
-}
-
-// Compact rewrites the store keeping only the newest occurrence of each
-// command. Entries appended by other sessions meanwhile are kept: the file is
-// read again just before the rename.
-func (h *History) Compact() error {
-	data, err := os.ReadFile(h.path)
-	if err != nil {
-		return err
-	}
-	for {
-		st, err := os.Stat(h.path)
-		if err != nil {
-			return err
-		}
-		if st.Size() > int64(len(data)) {
-			f, err := os.Open(h.path)
-			if err != nil {
-				return err
-			}
-			more := make([]byte, st.Size()-int64(len(data)))
-			_, err = f.ReadAt(more, int64(len(data)))
-			f.Close()
-			if err != nil {
-				return err
-			}
-			data = append(data, more...)
-		}
-		out := compactLines(data)
-		tmp := h.path + ".tmp"
-		if err := os.WriteFile(tmp, out, 0o600); err != nil {
-			return err
-		}
-		// retry if another session appended while we wrote
-		if st2, err := os.Stat(h.path); err == nil && st2.Size() != st.Size() {
-			continue
-		}
-		if err := os.Rename(tmp, h.path); err != nil {
-			return err
-		}
-		h.offset = int64(len(out))
-		h.storeLines = bytes.Count(out, []byte{'\n'})
-		return nil
-	}
-}
-
-// compactLines keeps the last occurrence of each command, in file order.
-func compactLines(data []byte) []byte {
-	lines := strings.SplitAfter(string(data), "\n")
-	last := map[string]int{}
-	for i, l := range lines {
-		if e, ok := parse(strings.TrimSuffix(l, "\n")); ok && strings.HasSuffix(l, "\n") {
-			last[e.Cmd] = i
-		}
-	}
-	var b strings.Builder
-	for i, l := range lines {
-		if e, ok := parse(strings.TrimSuffix(l, "\n")); ok && last[e.Cmd] == i {
-			b.WriteString(l)
-		}
-	}
-	return []byte(b.String())
-}
-
-// Append records an entry in memory and in the store.
-func (h *History) Append(e Entry) error {
-	if strings.TrimSpace(e.Cmd) == "" {
-		return nil
-	}
-	if e.Time == 0 {
-		e.Time = time.Now().Unix()
-	}
-	h.Refresh()
-	if i, ok := h.index[e.Cmd]; ok && e.Prev == "" {
-		e.Prev = h.entries[i].Prev // from Add
-	}
-	h.add(e)
-	if err := os.MkdirAll(filepath.Dir(h.path), 0o700); err != nil {
-		return err
-	}
-	f, err := os.OpenFile(h.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	line := format(e)
-	if _, err := f.WriteString(line); err != nil {
-		return err
-	}
-	h.offset += int64(len(line))
-	h.storeLines++
-	return nil
+func (h *History) reset() {
+	h.entries, h.sorted, h.byPrev, h.lastAdded = nil, nil, nil, ""
+	h.index, h.byCwd = map[string]int{}, map[string][]int{}
+	h.cache.valid = false
 }
 
 // Add records an entry of this session in memory only. It follows the
@@ -252,25 +70,13 @@ func (h *History) Add(e Entry) {
 	h.add(e)
 }
 
-// Remove forgets a command in memory.
-func (h *History) Remove(cmd string) {
-	if i, ok := h.index[cmd]; ok {
-		if cmd == h.sessionLast {
-			h.sessionLast = h.entries[i].Prev
-		}
-		h.entries[i].Cmd = ""
-		delete(h.index, cmd)
-		if h.sorted != nil {
-			j := sort.SearchStrings(h.sorted, cmd)
-			h.sorted = append(h.sorted[:j], h.sorted[j+1:]...)
-		}
-		h.cache.valid = false
-	}
-}
-
 // add keeps only the newest occurrence of a command.
 func (h *History) add(e Entry) {
 	h.cache.valid = false
+	e.Cmd = strings.TrimRight(e.Cmd, "\n") // bash ends here-documents with one
+	if e.Cmd == "" {
+		return
+	}
 	if e.Prev == "" {
 		e.Prev = h.lastAdded
 	}
@@ -505,53 +311,4 @@ func pathsExist(cmd, cwd string) bool {
 		}
 	}
 	return true
-}
-
-func format(e Entry) string {
-	return strconv.FormatInt(e.Time, 10) + "\t" + strconv.Itoa(e.Status) + "\t" +
-		escape(e.Cwd) + "\t" + escape(e.Cmd) + "\n"
-}
-
-func parse(line string) (Entry, bool) {
-	var f [3]string
-	for i := range f {
-		j := strings.IndexByte(line, '\t')
-		if j < 0 {
-			return Entry{}, false
-		}
-		f[i], line = line[:j], line[j+1:]
-	}
-	t, err1 := strconv.ParseInt(f[0], 10, 64)
-	st, err2 := strconv.Atoi(f[1])
-	if err1 != nil || err2 != nil {
-		return Entry{}, false
-	}
-	return Entry{Time: t, Status: st, Cwd: unescape(f[2]), Cmd: unescape(line)}, true
-}
-
-var escaper = strings.NewReplacer(`\`, `\\`, "\t", `\t`, "\n", `\n`)
-
-func escape(s string) string { return escaper.Replace(s) }
-
-func unescape(s string) string {
-	if !strings.Contains(s, `\`) {
-		return s
-	}
-	var b bytes.Buffer
-	for i := 0; i < len(s); i++ {
-		if s[i] == '\\' && i+1 < len(s) {
-			i++
-			switch s[i] {
-			case 't':
-				b.WriteByte('\t')
-			case 'n':
-				b.WriteByte('\n')
-			default:
-				b.WriteByte(s[i])
-			}
-			continue
-		}
-		b.WriteByte(s[i])
-	}
-	return b.String()
 }

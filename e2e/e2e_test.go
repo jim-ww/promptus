@@ -83,12 +83,12 @@ func start(t *testing.T, o opts) *term {
 		t.Fatal(err)
 	}
 	s := &term{t: t, sock: filepath.Join(root, "tmux.sock"), Dir: filepath.Join(root, "work"), Home: filepath.Join(root, "home")}
-	for _, d := range []string{s.Dir, s.Home, filepath.Join(root, "run"), filepath.Join(root, "state")} {
+	for _, d := range []string{s.Dir, s.Home, filepath.Join(root, "run")} {
 		os.MkdirAll(d, 0o700)
 	}
 	inputrc := filepath.Join(root, "inputrc")
 	os.WriteFile(inputrc, []byte(o.inputrc), 0o600)
-	histfile := filepath.Join(root, "bash_history")
+	histfile := s.histfile()
 	os.WriteFile(histfile, []byte(o.history), 0o600)
 	rc := fmt.Sprintf(`PS1='$ '
 PS2='> '
@@ -103,7 +103,7 @@ eval "$(%q init bash)"
 
 	env := []string{
 		"HOME=" + s.Home, "PATH=" + os.Getenv("PATH"), "TERM=tmux-256color", "LANG=C.UTF-8",
-		"XDG_RUNTIME_DIR=" + filepath.Join(root, "run"), "XDG_STATE_HOME=" + filepath.Join(root, "state"),
+		"XDG_RUNTIME_DIR=" + filepath.Join(root, "run"),
 		"INPUTRC=" + inputrc, "PROMPTUS_BASH_COMPLETION=0", "PROMPTUS_LOG=" + filepath.Join(root, "log"),
 	}
 	cmd := "exec env -i " + shellQuote(env...) + " bash --noprofile --rcfile " + shellQuote(rcfile) + " -i"
@@ -122,6 +122,8 @@ eval "$(%q init bash)"
 	s.waitLast("$")
 	return s
 }
+
+func (s *term) histfile() string { return filepath.Join(filepath.Dir(s.Dir), "bash_history") }
 
 func shellQuote(args ...string) string {
 	q := make([]string, len(args))

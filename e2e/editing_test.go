@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -145,15 +146,71 @@ func TestHistorySettings(t *testing.T) {
 			s.typ("exec sleep 100") // the editor exits
 			s.keys("Enter")
 			time.Sleep(200 * time.Millisecond)
-			store, _ := os.ReadFile(filepath.Join(filepath.Dir(s.Dir), "state", "promptus", "history"))
+			store, _ := os.ReadFile(s.histfile())
 			if strings.Contains(string(store), "secret") {
 				t.Errorf("stored:\n%s", store)
 			}
-			if strings.HasPrefix(tt.after, "HIST") && !tt.memory && !strings.Contains(string(store), "\tclear\n") {
+			if strings.HasPrefix(tt.after, "HIST") && !tt.memory && !strings.Contains(string(store), "\nclear\n") {
 				t.Errorf("other commands are not stored:\n%s", store)
 			}
 		})
 	}
+}
+
+func TestHistoryFile(t *testing.T) {
+	s := start(t, opts{history: "old\n", after: `PROMPT_COMMAND+=('history -a; history -n')`})
+	s.run("false")
+	s.typ("echo 'a")
+	s.keys("Enter")
+	s.waitLast(">")
+	s.typ("b'")
+	s.keys("Enter")
+	s.waitLast("$")
+	s.run("cd /")
+	s.run("true")
+	s.clear()
+	s.run("history")
+	s.waitFor("1  old\n    2  false\n    3  echo 'a b'\n    4  cd /\n    5  true\n    6  clear\n    7  history\n$")
+	s.typ("exit")
+	s.keys("Enter")
+	want := regexp.MustCompile(`^old
+#\d+ st=001 cwd=(/.*/work)
+false
+#\d+ st=000 cwd=(/.*/work)
+echo 'a b'
+#\d+ st=000 cwd=(/.*/work)
+cd /
+#\d+ st=000 cwd=/
+true
+#\d+ st=000 cwd=/
+clear
+#\d+ st=000 cwd=/
+history
+exit
+$`)
+	var b []byte
+	for range 100 {
+		if b, _ = os.ReadFile(s.histfile()); want.Match(b) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Errorf("history file:\n%s", b)
+}
+
+// Ctrl-C while the last command is being saved
+func TestCtrlCWhileSaving(t *testing.T) {
+	s := start(t, opts{})
+	for i := range 40 {
+		s.typ("true")
+		s.keys("Enter")
+		time.Sleep(time.Duration(i%10) * time.Millisecond)
+		s.keys("C-c")
+	}
+	s.waitLast("$")
+	s.clear()
+	s.run("echo alive")
+	s.waitFor("alive\n$")
 }
 
 func TestCompletionWithIFS(t *testing.T) {

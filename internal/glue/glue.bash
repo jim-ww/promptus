@@ -8,10 +8,10 @@ __promptus_send() { # kind args body
 
 # one write: settings (PROMPTUS_* variables), cwd, PATH, word breaks,
 # prompt, shell command names (builtins, keywords, aliases, functions) when
-# they changed, then the readline buffer, point, exit status of the last
-# command, editing mode, the key that started the editor, whether bash is
-# reading the rest of a command and when the edit started
-__promptus_send_edit() { # status key
+# they changed, then the readline buffer, point, editing mode, the key that
+# started the editor, whether bash is reading the rest of a command and when
+# the edit started
+__promptus_send_edit() { # key
 	local point=$READLINE_POINT cfg= v mode=emacs cmds autocd=0
 	for v in ${!PROMPTUS_@}; do
 		cfg+=$v=${!v}$'\n'
@@ -27,10 +27,10 @@ __promptus_send_edit() { # status key
 		__promptus_cmds=$autocd$cmds
 	fi
 	local LC_ALL=C
-	printf 'config %d\n%scwd %d\n%spath %d\n%swordbreaks %d\n%sprompt %d\n%scommands %d %d\n%sedit %d %d %d %s %s %d %d\n%s' \
+	printf 'config %d\n%scwd %d\n%spath %d\n%swordbreaks %d\n%sprompt %d\n%scommands %d %d\n%sedit %d %d %s %s %d %d\n%s' \
 		"${#cfg}" "$cfg" "${#PWD}" "$PWD" "${#PATH}" "$PATH" "${#COMP_WORDBREAKS}" "$COMP_WORDBREAKS" \
 		"${#__promptus_prompt}" "$__promptus_prompt" "${#cmds}" "$autocd" "$cmds" \
-		"${#READLINE_LINE}" "$point" "$1" "$mode" "${2:--}" "$__promptus_cont" "$start" "$READLINE_LINE" >&"$__promptus_out"
+		"${#READLINE_LINE}" "$point" "$mode" "${1:--}" "$__promptus_cont" "$start" "$READLINE_LINE" >&"$__promptus_out"
 }
 
 __promptus_join() { # separator words...
@@ -46,6 +46,37 @@ __promptus_recv() {
 	body=
 	if ((len > 0)); then
 		IFS= read -r -N "$len" body <&"$__promptus_in" || return 1
+	fi
+}
+
+# Has bash write the last command to its history file, where the editor adds
+# the status and directory (history/file.go). First in PROMPT_COMMAND: the
+# user's entries may run history -a too.
+__promptus_save_history() {
+	((__promptus_accepted && !__promptus_disabled)) || return 0
+	__promptus_accepted=0
+	kill -0 "$__promptus_pid" 2>/dev/null || return 0
+	local int kind len arg body f=${HISTFILE-} HISTTIMEFORMAT=
+	[[ $f == /* ]] || f=${f:+$PWD/$f}
+	if [[ $f ]] && { [[ -f $f && -w $f ]] || [[ ! -e $f && -w ${f%/*}/ ]]; }; then
+		# Ctrl-C must not leave a reply unread
+		__promptus_capture int trap -p INT
+		trap '' INT
+		__promptus_send histbegin "$__promptus_st" "$f"
+		if __promptus_recv; then
+			# with HISTTIMEFORMAT set, bash starts each entry with a timestamp
+			HISTTIMEFORMAT='%s '
+			builtin history -a 2>/dev/null
+			HISTTIMEFORMAT=
+			__promptus_send histend "" ""
+			__promptus_recv
+		fi
+		trap - INT
+		if [[ $int ]]; then eval "$int"; fi
+	else
+		__promptus_capture body builtin history 1
+		[[ $body == "$__promptus_histlast" ]] && body= || __promptus_histlast=$body
+		__promptus_send histlast "$__promptus_st" "$body"
 	fi
 }
 
@@ -389,7 +420,7 @@ __promptus_edit_line() { # status key
 		__promptus_ready=1
 	fi
 	((interrupted)) && start=-1
-	__promptus_send_edit "$st" "$2" 2>/dev/null || { __promptus_disable; __promptus_cmds=; return; }
+	__promptus_send_edit "$2" 2>/dev/null || { __promptus_disable; __promptus_cmds=; return; }
 	while __promptus_recv; do
 		case $kind in
 		ps0) __promptus_ps0=$body ;;
@@ -402,7 +433,8 @@ __promptus_edit_line() { # status key
 			[[ $body =~ (^|[[:space:]\;\&\|\(\{])(bind|source|\.)[[:space:]] ]] && __promptus_rebind=1
 			READLINE_LINE=$body
 			READLINE_POINT=${#READLINE_LINE}
-			((__promptus_cont)) || __promptus_history "$body" # the first line decides
+			[[ $body == *[![:space:]]* ]] && __promptus_accepted=1
+			[[ ${__promptus_histlast+set} ]] || __promptus_capture __promptus_histlast builtin history 1
 			__promptus_cont=1 # until the next precmd: bash reads the rest of the command
 			return
 			;;
@@ -476,36 +508,6 @@ __promptus_edit_line() { # status key
 		esac
 	done
 	__promptus_disable
-}
-
-# tells the editor what bash's history settings say about an accepted line:
-# "forget" it, or keep it out of the history file ("nostore")
-__promptus_history() { # line
-	if [[ ! -o history ]] || __promptus_histignored "$1"; then
-		__promptus_send forget "" ""
-	elif [[ -z ${HISTFILE-} || $HISTFILE == /dev/null ]]; then
-		__promptus_send nostore "" ""
-	fi
-}
-
-# HISTCONTROL and HISTIGNORE, as bash applies them (bashhist.c
-# check_add_history). Duplicates (ignoredups, the pattern &) do not matter:
-# the editor keeps one entry per command.
-__promptus_histignored() { # line
-	[[ $1 == ' '* && :${HISTCONTROL-}: == *:@(ignorespace|ignoreboth):* ]] && return
-	local rest=${HISTIGNORE-} pat=
-	while [[ $rest ]]; do
-		pat+=${rest%%:*}
-		[[ $rest == *:* ]] && rest=${rest#*:} || rest=
-		# a colon in [[:class:]] or after a backslash does not separate
-		if [[ $rest && ($pat == *[\\[] || $pat =~ \[:[a-z]+$) ]]; then
-			pat+=:
-			continue
-		fi
-		[[ $pat && $1 == $pat ]] && return
-		pat=
-	done
-	return 1
 }
 
 __promptus_status() { return "$__promptus_st"; }
@@ -692,6 +694,8 @@ __promptus_init() {
 	__promptus_send version "" "$BASH_VERSION ($MACHTYPE)"
 
 	__promptus_cmds= __promptus_ready=0 __promptus_disabled=0 __promptus_cancelled=0 __promptus_cont=0 __promptus_rebind=0
+	__promptus_accepted=0
+	unset __promptus_histlast
 	[[ ${PROMPTUS_AUTOCD-1} == 1 ]] && shopt -s autocd
 	# bash 5.3: the user's DEBUG trap is off from the start of PROMPT_COMMAND
 	# until PS0 restores it before the command runs, so it does not run for
@@ -703,9 +707,9 @@ __promptus_init() {
 	# trap is wrapped instead (__promptus_wrap_debug); $() sees the trap at
 	# top level only.
 	if ((__promptus_compgen_v)); then
-		__promptus_pre='__promptus_st=$? __promptus_t=${ trap -p DEBUG; }; [[ $__promptus_t ]] && { __promptus_debug=$__promptus_t; trap - DEBUG; }; __promptus_status'
+		__promptus_pre='__promptus_st=$? __promptus_t=${ trap -p DEBUG; }; [[ $__promptus_t ]] && { __promptus_debug=$__promptus_t; trap - DEBUG; }; __promptus_save_history; __promptus_status'
 	else
-		__promptus_pre='__promptus_st=$? __promptus_t=$(trap -p DEBUG) __promptus_wrap_debug'
+		__promptus_pre='__promptus_st=$? __promptus_t=$(trap -p DEBUG) __promptus_wrap_debug; __promptus_save_history; __promptus_status'
 	fi
 	__promptus_hook_prompt
 	PS0='${__promptus_ps0}'$PS0

@@ -1,0 +1,5 @@
+go test fuzz v1
+string("#\x80\xff\xff\xff#2\xa8y\xa8|\x97\xd4\r")
+string("\x99\n\x99")
+int64(97)
+int(53)
