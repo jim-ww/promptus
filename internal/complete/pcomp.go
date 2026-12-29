@@ -59,6 +59,17 @@ func Prepare(buf []rune, pos int, breaks string) (Request, bool) {
 	if strings.HasPrefix(text, "`") {
 		return Request{}, false // command substitution completion
 	}
+	s := findCmdStart(line, start)
+	// unlike bash, complete the command after a reserved word like any other
+	for {
+		s1, e1 := findCmdName(line, s)
+		if e1 >= start || !beforeCommand[line[s1:e1]] {
+			break
+		}
+		if s, _ = findCmdName(line, e1); s == start {
+			inCmd = 1
+		}
+	}
 	// programmable completion unless in command position with a word, where
 	// only a -I compspec gets it
 	gated := false
@@ -69,7 +80,6 @@ func Prepare(buf []rune, pos int, breaks string) (Request, bool) {
 		gated = true
 	}
 
-	s := findCmdStart(line, start)
 	e := skipToDelim(line, end, commandSeparators, true)
 	var n string
 	var s1, e1 int

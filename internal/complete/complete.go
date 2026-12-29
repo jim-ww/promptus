@@ -152,6 +152,12 @@ func wordStart(line []rune, pos int) int {
 	return i
 }
 
+// beforeCommand are the reserved words a command follows.
+var beforeCommand = map[string]bool{
+	"if": true, "then": true, "elif": true, "else": true, "while": true, "until": true, "do": true,
+	"!": true, "{": true, "time": true,
+}
+
 // context reports whether the word at start is in command position, and the
 // command name otherwise.
 func context(line []rune, start int) (cmdPos bool, cmd string) {
@@ -186,6 +192,11 @@ func context(line []rune, start int) (cmdPos bool, cmd string) {
 		w := string(line[j:i])
 		if w == "sudo" || w == "env" || w == "exec" || w == "command" || w == "time" || w == "nohup" {
 			if cmd == "" {
+				return true, ""
+			}
+		}
+		if cmd == "" && beforeCommand[w] {
+			if pos, _ := context(line, j); pos {
 				return true, ""
 			}
 		}

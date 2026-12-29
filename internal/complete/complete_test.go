@@ -106,6 +106,45 @@ func TestCompleteInner(t *testing.T) {
 	}
 }
 
+func TestAfterReservedWord(t *testing.T) {
+	src := setup(t)
+	src.Commands = func() []string { return []string{"git", "grep"} }
+	for line, want := range map[string]struct {
+		cands string // of the built-in completion
+		cmd   string // of the request for a completion script
+	}{
+		"if gi":               {"git ", ""},
+		"if true; then gi":    {"git ", ""},
+		"while ! gi":          {"git ", ""},
+		"for x in a; do gi":   {"git ", ""},
+		"{ gi":                {"git ", ""},
+		"echo do gi":          {"", "echo"},
+		"if git ch":           {"", "git"},
+		"x; then time git ch": {"", "git"},
+		"if X=1 git ch":       {"", "git"},
+		"if git ":             {"", "git"},
+		"cmd if ch":           {"", "cmd"},
+	} {
+		r := []rune(line)
+		if want.cands != "" {
+			if _, c := Complete(r, len(r), src); inserts(c) != want.cands {
+				t.Errorf("%q: got %q, want %q", line, inserts(c), want.cands)
+			}
+		}
+		req, ok := Prepare(r, len(r), DefaultWordBreaks)
+		got := ""
+		if ok && strings.Contains(req.Steps, "c") {
+			got = req.Cmd
+			if !strings.HasPrefix(req.Line, got) && !strings.Contains(line, "=") || req.Words[0] != got {
+				t.Errorf("%q: line %q words %q", line, req.Line, req.Words)
+			}
+		}
+		if got != want.cmd {
+			t.Errorf("%q: request for %q (steps %q), want %q", line, got, req.Steps, want.cmd)
+		}
+	}
+}
+
 func TestContextAfterParen(t *testing.T) {
 	for line, want := range map[string]struct {
 		cmdPos bool
