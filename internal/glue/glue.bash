@@ -9,8 +9,8 @@ __promptus_send() { # kind args body
 # one write: settings (PROMPTUS_* variables), cwd, PATH, word breaks,
 # prompt, shell command names (builtins, keywords, aliases, functions) when
 # they changed, then the readline buffer, point, exit status of the last
-# command, editing mode, the key that started the editor and whether bash is
-# reading the rest of a command
+# command, editing mode, the key that started the editor, whether bash is
+# reading the rest of a command and when the edit started
 __promptus_send_edit() { # status key
 	local point=$READLINE_POINT cfg= v mode=emacs cmds autocd=0
 	for v in ${!PROMPTUS_@}; do
@@ -27,10 +27,10 @@ __promptus_send_edit() { # status key
 		__promptus_cmds=$autocd$cmds
 	fi
 	local LC_ALL=C
-	printf 'config %d\n%scwd %d\n%spath %d\n%swordbreaks %d\n%sprompt %d\n%scommands %d %d\n%sedit %d %d %d %s %s %d\n%s' \
+	printf 'config %d\n%scwd %d\n%spath %d\n%swordbreaks %d\n%sprompt %d\n%scommands %d %d\n%sedit %d %d %d %s %s %d %d\n%s' \
 		"${#cfg}" "$cfg" "${#PWD}" "$PWD" "${#PATH}" "$PATH" "${#COMP_WORDBREAKS}" "$COMP_WORDBREAKS" \
 		"${#__promptus_prompt}" "$__promptus_prompt" "${#cmds}" "$autocd" "$cmds" \
-		"${#READLINE_LINE}" "$point" "$1" "$mode" "${2:--}" "$__promptus_cont" "$READLINE_LINE" >&"$__promptus_out"
+		"${#READLINE_LINE}" "$point" "$1" "$mode" "${2:--}" "$__promptus_cont" "$start" "$READLINE_LINE" >&"$__promptus_out"
 }
 
 __promptus_join() { # separator words...
@@ -361,7 +361,21 @@ __promptus_compopt() {
 __promptus_edit() { # key lastarg
 	local st=$?
 	((__promptus_disabled)) && return
-	local kind len arg body out
+	# Ctrl-C before the editor has the terminal in raw mode is a SIGINT to
+	# both: bash must not leave the widget, or both would read the terminal.
+	# The editor cancels the line if one came after start; bash tells it (start
+	# -1) of one that came before the editor was ready for signals.
+	local start=${EPOCHREALTIME//[!0-9]/} int kill=0 interrupted=0
+	__promptus_capture int trap -p INT
+	trap 'interrupted=1' INT
+	__promptus_edit_line "$st" "$1"
+	trap - INT
+	[[ $int ]] && eval "$int"
+	((kill)) && kill -INT $$
+}
+
+__promptus_edit_line() { # status key
+	local st=$1 kind len arg body out
 	__promptus_hooked || __promptus_hook_prompt
 	__promptus_expand_prompt
 	# writing to a dead editor would kill bash with SIGPIPE
@@ -369,7 +383,12 @@ __promptus_edit() { # key lastarg
 		__promptus_disable
 		return
 	fi
-	__promptus_send_edit "$st" "$1" 2>/dev/null || { __promptus_disable; __promptus_cmds=; return; }
+	if ((!__promptus_ready)); then
+		__promptus_recv || { __promptus_disable; return; } # ready
+		__promptus_ready=1
+	fi
+	((interrupted)) && start=-1
+	__promptus_send_edit "$st" "$2" 2>/dev/null || { __promptus_disable; __promptus_cmds=; return; }
 	while __promptus_recv; do
 		case $kind in
 		ps0) __promptus_ps0=$body ;;
@@ -392,7 +411,7 @@ __promptus_edit() { # key lastarg
 			if ((__promptus_cont)); then
 				# abandon the command being continued, as readline's SIGINT does
 				__promptus_cancelled=-1
-				kill -INT $$
+				kill=1
 			fi
 			return
 			;;
@@ -637,7 +656,7 @@ __promptus_init() {
 	__promptus_send keymapfile "" "$kmfile"
 	__promptus_send version "" "$BASH_VERSION ($MACHTYPE)"
 
-	__promptus_disabled=0 __promptus_cancelled=0 __promptus_cont=0 __promptus_rebind=0
+	__promptus_ready=0 __promptus_disabled=0 __promptus_cancelled=0 __promptus_cont=0 __promptus_rebind=0
 	[[ ${PROMPTUS_AUTOCD-1} == 1 ]] && shopt -s autocd
 	# bash 5.3: the user's DEBUG trap is off from the start of PROMPT_COMMAND
 	# until PS0 restores it before the command runs, so it does not run for

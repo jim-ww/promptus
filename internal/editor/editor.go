@@ -20,6 +20,7 @@ import (
 type Shell struct {
 	Cwd       string
 	Continued bool   // a line of a command bash is still reading (PS2)
+	Start     int64  // when bash started the edit, µs since the epoch; a SIGINT since cancels it; -1: there was one
 	CDPath    string // $CDPATH
 	IsCommand func(name string) bool
 	Commands  func() []string
@@ -208,6 +209,11 @@ func (e *Editor) Edit(sh Shell, prompt, line string, point int, key string) (str
 	defer e.tty.Restore()
 	if key == "" {
 		e.dropTerminalReply()
+	}
+
+	if sh.Start < 0 || sh.Start > 0 && e.tty.InterruptedSince(sh.Start) {
+		e.render()
+		return e.done(resCancel)
 	}
 
 	if key != "" {

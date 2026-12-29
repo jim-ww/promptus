@@ -10,6 +10,8 @@ import (
 	"errors"
 	"os"
 	"os/signal"
+	"sync/atomic"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -17,13 +19,18 @@ import (
 // ErrResize is returned by ReadByteTimeout when the terminal was resized.
 var ErrResize = errors.New("tty: resized")
 
+// ErrInterrupt is returned by ReadByteTimeout when a SIGINT arrived.
+var ErrInterrupt = errors.New("tty: interrupted")
+
 type TTY struct {
 	f       *os.File
 	fd      int
 	saved   *unix.Termios
 	pending []byte
-	wake    [2]int // self-pipe written on SIGWINCH
-	erase   byte   // the tty's erase character: what Backspace sends
+	wake    [2]int       // self-pipe written on SIGWINCH and SIGINT
+	intr    atomic.Bool  // SIGINT since Raw
+	intrAt  atomic.Int64 // time of the last SIGINT, µs since the epoch
+	erase   byte         // the tty's erase character: what Backspace sends
 }
 
 // Open opens the controlling terminal.
@@ -44,10 +51,14 @@ func New(f *os.File) (*TTY, error) {
 	if err := unix.Pipe2(t.wake[:], unix.O_NONBLOCK|unix.O_CLOEXEC); err != nil {
 		return nil, err
 	}
-	ch := make(chan os.Signal, 1)
-	signal.Notify(ch, unix.SIGWINCH)
+	ch := make(chan os.Signal, 8)
+	signal.Notify(ch, unix.SIGWINCH, unix.SIGINT)
 	go func() {
-		for range ch {
+		for s := range ch {
+			if s == unix.SIGINT {
+				t.intrAt.Store(time.Now().UnixMicro())
+				t.intr.Store(true)
+			}
 			unix.Write(t.wake[1], []byte{0})
 		}
 	}()
@@ -63,7 +74,8 @@ func (t *TTY) Raw() error {
 	saved := *cur
 	t.saved = &saved
 	t.erase = cur.Cc[unix.VERASE]
-	t.drainWake() // resizes while not editing do not matter
+	t.drainWake() // signals while not editing do not matter
+	t.intr.Store(false)
 	raw := *cur
 	raw.Iflag &^= unix.ICRNL | unix.INLCR | unix.IGNCR | unix.IXON
 	raw.Lflag &^= unix.ICANON | unix.ECHO | unix.ISIG | unix.IEXTEN
@@ -71,6 +83,10 @@ func (t *TTY) Raw() error {
 	raw.Cc[unix.VTIME] = 0
 	return unix.IoctlSetTermios(t.fd, unix.TCSETS, &raw)
 }
+
+// InterruptedSince reports whether a SIGINT arrived after a time in µs since
+// the epoch: Ctrl-C typed before Raw.
+func (t *TTY) InterruptedSince(us int64) bool { return t.intrAt.Load() >= us }
 
 func (t *TTY) Restore() error {
 	if t.saved == nil {
@@ -115,19 +131,22 @@ func (t *TTY) Unread(b []byte) {
 
 // ReadByteTimeout returns the next input byte, waiting at most timeoutMs
 // (negative: forever). ok is false on timeout; err is ErrResize when the
-// terminal was resized meanwhile.
+// terminal was resized meanwhile, ErrInterrupt after a SIGINT.
 func (t *TTY) ReadByteTimeout(timeoutMs int) (b byte, ok bool, err error) {
 	if len(t.pending) > 0 {
 		b = t.pending[0]
 		t.pending = t.pending[1:]
 		return b, true, nil
 	}
-	ready, resized, err := t.poll(timeoutMs)
+	ready, woken, err := t.poll(timeoutMs)
 	if err != nil {
 		return 0, false, err
 	}
-	if resized {
+	if woken {
 		t.drainWake()
+		if t.intr.Swap(false) {
+			return 0, false, ErrInterrupt
+		}
 		return 0, false, ErrResize
 	}
 	if !ready {
@@ -149,7 +168,7 @@ func (t *TTY) ReadByteTimeout(timeoutMs int) (b byte, ok bool, err error) {
 	}
 }
 
-func (t *TTY) poll(timeoutMs int) (ready, resized bool, err error) {
+func (t *TTY) poll(timeoutMs int) (ready, woken bool, err error) {
 	fds := []unix.PollFd{
 		{Fd: int32(t.fd), Events: unix.POLLIN},
 		{Fd: int32(t.wake[0]), Events: unix.POLLIN},

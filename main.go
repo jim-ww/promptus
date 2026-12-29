@@ -116,6 +116,10 @@ func runEditor() error {
 	}
 	s.ed = editor.New(t, s.hist)
 	defer s.flushPending(-1)
+	s.conn.Send("ready", "") // handles SIGINT from here on
+	if err := s.conn.Flush(); err != nil {
+		return err
+	}
 
 	for {
 		m, err := s.conn.Read()
@@ -170,6 +174,7 @@ func (s *session) edit(m proto.Msg) error {
 		key = ""
 	}
 	cont := arg(m, 4) == "1" // a line of a command bash is still reading
+	start, _ := strconv.ParseInt(arg(m, 5), 10, 64)
 	if s.histLoaded == nil {
 		s.loadHistory()
 	}
@@ -212,6 +217,8 @@ func (s *session) edit(m proto.Msg) error {
 		Bindings:    rc.Bindings,
 		ViBindings:  s.viBindings(),
 		IgnoreCase:  rc.IgnoreCase,
+
+		Start: start,
 
 		WordBreaks:   s.breaks,
 		Programmable: s.programmable,

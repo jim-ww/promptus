@@ -60,6 +60,9 @@ func readKey(t *tty.TTY) (Key, error) {
 	if errors.Is(err, tty.ErrResize) {
 		return Key{Name: "resize"}, nil
 	}
+	if errors.Is(err, tty.ErrInterrupt) {
+		return Key{Name: "C-c"}, nil
+	}
 	return k, err
 }
 

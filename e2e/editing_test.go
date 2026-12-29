@@ -3,6 +3,7 @@
 package e2e
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -106,6 +107,30 @@ func TestCtrlC(t *testing.T) {
 	s.waitFor("$ echo abandoned^C\n$")
 	s.run("echo after")
 	s.waitFor("^C\n$ echo after\nafter\n$")
+}
+
+func TestIntTrapKept(t *testing.T) {
+	s := start(t, opts{after: `trap 'echo "it is" mine' INT`})
+	s.run("echo one")
+	s.run("trap -p INT")
+	s.waitFor("\ntrap -- 'echo \"it is\" mine' SIGINT\n$")
+	s.run("trap - INT")
+	s.run("trap -p INT; echo none")
+	s.waitFor("echo none\nnone\n$")
+}
+
+// Ctrl-C before the editor took over the terminal arrives as SIGINT.
+func TestCtrlCWhileStarting(t *testing.T) {
+	s := start(t, opts{})
+	for i := range 30 {
+		s.tmux("send-keys", "x")
+		time.Sleep(time.Duration(i%10) * time.Millisecond)
+		s.tmux("send-keys", "C-c")
+		s.waitLast("$")
+		s.typ(fmt.Sprintf("echo n%d", i))
+		s.keys("Enter")
+		s.waitFor(fmt.Sprintf("$ echo n%d\nn%d\n$", i, i))
+	}
 }
 
 func TestCtrlDExits(t *testing.T) {
