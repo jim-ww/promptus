@@ -641,7 +641,10 @@ func TestPasteHistory(t *testing.T) {
 		t.Fatal("pasted lines ran before Enter")
 	}
 	s.keys("Enter")
-	s.waitFor("\none\ntwo\n$")
+	s.waitFor("$ echo one\necho two\none\ntwo\n$") // repainted once
+	if sc := s.tmux("capture-pane", "-p", "-e"); !strings.Contains(sc, "\x1b[32mecho") {
+		t.Errorf("accepted lines not highlighted:\n%q", sc)
+	}
 	want = regexp.MustCompile(`#\d+ cwd=[^\n]*\necho one\n#\d+ st=000 cwd=[^\n]*\necho two\n`)
 	for range 100 {
 		if b, _ = os.ReadFile(s.histfile()); want.Match(b) {

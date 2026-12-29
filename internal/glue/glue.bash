@@ -433,7 +433,7 @@ __promptus_edit_line() { # status key
 	__promptus_send_edit "$2" 2>/dev/null || { __promptus_disable; __promptus_cmds=; return; }
 	while __promptus_recv; do
 		case $kind in
-		ps0) __promptus_ps0=$body ;;
+		ps0) __promptus_ps0=$body __promptus_ps0n=0 ;;
 		reread) __promptus_rebind=2 ;;
 		next)
 			__promptus_next_line=$body
@@ -704,7 +704,7 @@ __promptus_init() {
 	__promptus_send keymapfile "" "$kmfile"
 	__promptus_send version "" "$BASH_VERSION ($MACHTYPE)"
 
-	__promptus_cmds= __promptus_ready=0 __promptus_disabled=0 __promptus_cancelled=0 __promptus_cont=0 __promptus_rebind=0
+	__promptus_cmds= __promptus_ready=0 __promptus_disabled=0 __promptus_cancelled=0 __promptus_cont=0 __promptus_rebind=0 __promptus_ps0n=0
 	__promptus_accepted=0
 	unset __promptus_histlast
 	[[ ${PROMPTUS_AUTOCD-1} == 1 ]] && shopt -s autocd
@@ -723,7 +723,7 @@ __promptus_init() {
 		__promptus_pre='__promptus_st=$? __promptus_t=$(trap -p DEBUG) __promptus_wrap_debug; __promptus_save_history; __promptus_status'
 	fi
 	__promptus_hook_prompt
-	PS0='${__promptus_ps0}'$PS0
+	PS0='${__promptus_ps0[__promptus_ps0n++]-}'$PS0
 	# bash 5.3 runs ${ ...; } in prompts in the current shell
 	((__promptus_compgen_v)) && PS0='${ __promptus_restore_debug; }'$PS0
 
