@@ -109,6 +109,53 @@ func TestCtrlC(t *testing.T) {
 	s.waitFor("^C\n$ echo after\nafter\n$")
 }
 
+func TestHistorySettings(t *testing.T) {
+	for name, tt := range map[string]struct {
+		after, cmd string
+		memory     bool // still found in this session
+	}{
+		"ignorespace":   {"HISTCONTROL=ignoredups:ignorespace", " echo secret", false},
+		"ignoreboth":    {"HISTCONTROL=ignoreboth", " echo secret", false},
+		"multiline":     {"HISTCONTROL=ignoreboth", " echo 'secret", false},
+		"HISTIGNORE":    {"HISTIGNORE='&:ls:[[:alpha:]]*secret'", "echo secret", false},
+		"history off":   {"set +o history", "echo secret", false},
+		"no HISTFILE":   {"unset HISTFILE", "echo secret", true},
+		"HISTFILE null": {"HISTFILE=/dev/null", "echo secret", true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := start(t, opts{after: tt.after})
+			s.typ(tt.cmd)
+			s.keys("Enter")
+			if name == "multiline" {
+				s.waitLast(">")
+				s.typ("secret2'")
+				s.keys("Enter")
+			}
+			s.waitLast("$")
+			s.clear()
+			s.typ("secret")
+			s.keys("Up")
+			if tt.memory {
+				s.waitLast("$ " + tt.cmd)
+			} else {
+				time.Sleep(100 * time.Millisecond)
+				s.waitLast("$ secret")
+			}
+			s.keys("C-u")
+			s.typ("exec sleep 100") // the editor exits
+			s.keys("Enter")
+			time.Sleep(200 * time.Millisecond)
+			store, _ := os.ReadFile(filepath.Join(filepath.Dir(s.Dir), "state", "promptus", "history"))
+			if strings.Contains(string(store), "secret") {
+				t.Errorf("stored:\n%s", store)
+			}
+			if strings.HasPrefix(tt.after, "HIST") && !tt.memory && !strings.Contains(string(store), "\tclear\n") {
+				t.Errorf("other commands are not stored:\n%s", store)
+			}
+		})
+	}
+}
+
 func TestShellOptions(t *testing.T) {
 	for _, o := range []string{"-u", "-e"} {
 		t.Run(o, func(t *testing.T) {

@@ -401,6 +401,7 @@ __promptus_edit_line() { # status key
 			[[ $body =~ (^|[[:space:]\;\&\|\(\{])(bind|source|\.)[[:space:]] ]] && __promptus_rebind=1
 			READLINE_LINE=$body
 			READLINE_POINT=${#READLINE_LINE}
+			((__promptus_cont)) || __promptus_history "$body" # the first line decides
 			__promptus_cont=1 # until the next precmd: bash reads the rest of the command
 			return
 			;;
@@ -471,6 +472,36 @@ __promptus_edit_line() { # status key
 		esac
 	done
 	__promptus_disable
+}
+
+# tells the editor what bash's history settings say about an accepted line:
+# "forget" it, or keep it out of the history file ("nostore")
+__promptus_history() { # line
+	if [[ ! -o history ]] || __promptus_histignored "$1"; then
+		__promptus_send forget "" ""
+	elif [[ -z ${HISTFILE-} || $HISTFILE == /dev/null ]]; then
+		__promptus_send nostore "" ""
+	fi
+}
+
+# HISTCONTROL and HISTIGNORE, as bash applies them (bashhist.c
+# check_add_history). Duplicates (ignoredups, the pattern &) do not matter:
+# the editor keeps one entry per command.
+__promptus_histignored() { # line
+	[[ $1 == ' '* && :${HISTCONTROL-}: == *:@(ignorespace|ignoreboth):* ]] && return
+	local rest=${HISTIGNORE-} pat=
+	while [[ $rest ]]; do
+		pat+=${rest%%:*}
+		[[ $rest == *:* ]] && rest=${rest#*:} || rest=
+		# a colon in [[:class:]] or after a backslash does not separate
+		if [[ $rest && ($pat == *[\\[] || $pat =~ \[:[a-z]+$) ]]; then
+			pat+=:
+			continue
+		fi
+		[[ $pat && $1 == $pat ]] && return
+		pat=
+	done
+	return 1
 }
 
 __promptus_status() { return "$__promptus_st"; }

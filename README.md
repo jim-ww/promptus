@@ -48,6 +48,8 @@ are picked up at the next prompt.
   Files are listed for any command; if no name starts with the word, those
   containing it are.
 - **Up/Down**: search history for entries containing what you typed.
+- **History** follows `HISTCONTROL`, `HISTIGNORE` and `set +o history`;
+  without a `HISTFILE` commands are kept for the session only.
 - **Ctrl-R**: fuzzy history search.
 - **Ctrl-Backspace**: deletes a word.
 - **autocd**: type a directory name to `cd` into it.

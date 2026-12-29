@@ -88,6 +88,7 @@ type session struct {
 	cmds           commandSet
 	vars           []string
 	pending        *history.Entry // accepted line, waiting for its exit status
+	noStore        bool           // pending stays in memory
 
 	widgetKeys map[string]int // user bind -x widgets: key sequence → index in widgetCmds
 	widgetCmds []string
@@ -157,6 +158,10 @@ func runEditor() error {
 			if m.Body != "" { // empty: unchanged
 				s.cmds.setShell(splitLines(m.Body), arg(m, 0) == "1")
 			}
+		case "forget": // bash's settings keep the accepted line out of the history
+			s.pending = nil
+		case "nostore": // no history file
+			s.noStore = true
 		case "edit":
 			if err := s.edit(m); err != nil {
 				return err
@@ -233,14 +238,13 @@ func (s *session) edit(m proto.Msg) error {
 	}
 	switch out {
 	case editor.Accept:
-		if cont && s.pending != nil { // one entry for the whole command
-			s.hist.Remove(s.pending.Cmd)
-			s.pending.Cmd += "\n" + line
-			s.hist.Add(*s.pending)
+		if cont {
+			if s.pending != nil { // one entry for the whole command
+				s.pending.Cmd += "\n" + line
+			}
 		} else if strings.TrimSpace(line) != "" {
-			e := history.Entry{Cmd: line, Cwd: s.cwd, Time: time.Now().Unix(), Status: -1}
-			s.pending = &e
-			s.hist.Add(e)
+			s.pending = &history.Entry{Cmd: line, Cwd: s.cwd, Time: time.Now().Unix(), Status: -1}
+			s.noStore = false
 		}
 		s.conn.Send("ps0", ps0)
 		if s.ed.Next != "" {
@@ -537,15 +541,18 @@ func (s *session) loadVars() []string {
 	return s.vars
 }
 
-// flushPending writes the previous accepted line to the store, now that its
+// flushPending adds the previous accepted line to the history, now that its
 // exit status is known.
 func (s *session) flushPending(status int) {
 	if s.pending == nil {
 		return
 	}
 	s.pending.Status = status
-	if err := s.hist.Append(*s.pending); err != nil {
-		log.Print(err)
+	s.hist.Add(*s.pending)
+	if !s.noStore {
+		if err := s.hist.Append(*s.pending); err != nil {
+			log.Print(err)
+		}
 	}
 	s.pending = nil
 }
