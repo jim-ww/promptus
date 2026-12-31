@@ -29,10 +29,6 @@ func (e *Entry) failed() bool {
 	return e.Status > 0 && (e.Status <= 128 || e.Status > 128+64)
 }
 
-// broken reports a command that failed and never succeeded, such as a typo.
-// One that worked before can fail for reasons outside of it.
-func (e *Entry) broken() bool { return e.failed() && !e.worked }
-
 type History struct {
 	Lock string // lock file shared by the sessions
 
@@ -46,7 +42,28 @@ type History struct {
 	lastAdded   string // for Prev of entries read from files
 	sessionLast string // the session's last command (Add)
 
-	cache suggestion // last Suggest result
+	suggestFailed string     // see SetSuggestFailed
+	cache         suggestion // last Suggest result
+}
+
+// SetSuggestFailed sets which commands whose last run failed are suggested:
+// "1" all, "0" none, else those that succeeded before. These can fail for
+// reasons outside of them; the others are mostly typos.
+func (h *History) SetSuggestFailed(mode string) {
+	if mode != h.suggestFailed {
+		h.suggestFailed, h.cache.valid = mode, false
+	}
+}
+
+// hidden reports a command not suggested because it failed.
+func (h *History) hidden(e *Entry) bool {
+	switch h.suggestFailed {
+	case "0":
+		return e.failed()
+	case "1":
+		return false
+	}
+	return e.failed() && !e.worked
 }
 
 type suggestion struct {
@@ -150,8 +167,8 @@ func (h *History) Prepare() {
 // Suggest returns the best history entry starting with prefix, newest
 // first within each rank: run in cwd after the session's previous command,
 // run in cwd, run after the previous command, any. Commands that
-// failed and never succeeded, or that refer to paths that no longer exist,
-// are skipped.
+// failed (SetSuggestFailed) or that refer to paths that no longer exist are
+// skipped.
 func (h *History) Suggest(prefix, cwd string) (string, bool) {
 	if prefix == "" {
 		return "", false
@@ -174,7 +191,7 @@ func (h *History) suggest(prefix, cwd string) string {
 	after := func(e *Entry) bool { return prev != "" && e.Prev == prev }
 	// cheap checks first; paths are checked for entries that would win
 	matches := func(e *Entry) bool {
-		return e.Cmd != "" && len(e.Cmd) > len(prefix) && strings.HasPrefix(e.Cmd, prefix) && !e.broken()
+		return e.Cmd != "" && len(e.Cmd) > len(prefix) && strings.HasPrefix(e.Cmd, prefix) && !h.hidden(e)
 	}
 	lo := sort.SearchStrings(h.sorted, prefix)
 	if lo < len(h.sorted) && h.sorted[lo] == prefix {
@@ -198,7 +215,7 @@ func (h *History) suggest(prefix, cwd string) string {
 			if after(e) {
 				r++
 			}
-			if r <= bestRank || e.broken() || !pathsExist(e.Cmd, cwd) {
+			if r <= bestRank || h.hidden(e) || !pathsExist(e.Cmd, cwd) {
 				continue
 			}
 			if best, bestRank = e.Cmd, r; r == 3 {

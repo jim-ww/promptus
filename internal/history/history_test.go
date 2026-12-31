@@ -120,6 +120,33 @@ func TestSuggestFailed(t *testing.T) {
 	}
 }
 
+func TestSuggestFailedModes(t *testing.T) {
+	for _, filler := range []int{0, 1000} { // ranked candidates, then the scan
+		h := New("")
+		for i := range filler {
+			h.add(Entry{Cmd: fmt.Sprintf("typo %d", i), Cwd: "/r", Status: 1})
+			h.add(Entry{Cmd: fmt.Sprintf("push %d", i), Cwd: "/r", Status: 1})
+		}
+		h.add(Entry{Cmd: "typo x", Cwd: "/r", Status: 127})
+		h.add(Entry{Cmd: "push x", Cwd: "/r", Status: 0})
+		h.add(Entry{Cmd: "push x", Cwd: "/r", Status: 1})
+		for _, tt := range []struct{ mode, typo, push string }{
+			{"", "", "push x"},
+			{"0", "", ""},
+			{"1", "typo x", "push x"},
+			{"worked", "", "push x"},
+		} {
+			h.SetSuggestFailed(tt.mode)
+			// push last: its cached result must not outlive the mode
+			typo, _ := h.Suggest("typo", "/r")
+			push, _ := h.Suggest("push", "/r")
+			if typo != tt.typo || push != tt.push {
+				t.Errorf("filler %d, mode %q: got %q, %q", filler, tt.mode, typo, push)
+			}
+		}
+	}
+}
+
 func TestSuggestAfterPrevious(t *testing.T) {
 	for _, filler := range []int{0, 1000} { // ranked candidates, then the scan
 		h := New("")

@@ -184,6 +184,7 @@ func (s *session) edit(m proto.Msg) error {
 	start, _ := strconv.ParseInt(arg(m, 4), 10, 64)
 	s.loadedHistory()
 	s.hist.Refresh()
+	s.hist.SetSuggestFailed(s.config["SUGGEST_FAILED"])
 	s.vars = nil
 
 	rc := s.inputrc[vi]

@@ -38,6 +38,16 @@ func TestSuggestionSkipsFailed(t *testing.T) {
 	s.waitLast("$ ls .")
 }
 
+func TestSuggestFailedSetting(t *testing.T) {
+	s := start(t, opts{})
+	s.run("ls .")
+	s.run("ls asdfasdasda")
+	s.run("PROMPTUS_SUGGEST_FAILED=1")
+	s.clear()
+	s.typ("ls")
+	s.waitLast("$ ls asdfasdasda")
+}
+
 func TestTabListsDirectory(t *testing.T) {
 	s := start(t, opts{})
 	for _, f := range []string{"alpha.txt", "beta.txt"} {

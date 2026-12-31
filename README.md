@@ -41,7 +41,8 @@ are picked up at the next prompt.
 
 - **Suggestions**: as you type, a matching history entry appears in grey,
   preferring commands run in the current directory and after the command
-  you just ran, and skipping those that never succeeded; with no match in history,
+  you just ran, and skipping those that never succeeded
+  (`PROMPTUS_SUGGEST_FAILED`); with no match in history,
   the only file or directory that completes the word. Right arrow or End
   accepts it; Alt-f accepts one word.
 - **Tab**: completes, or opens a menu when there are several matches.
@@ -68,6 +69,7 @@ Settings are shell variables. They take effect at the next prompt.
 | Variable | Default | |
 |---|---|---|
 | `PROMPTUS_AUTOSUGGEST` | `1` | `0` turns off suggestions |
+| `PROMPTUS_SUGGEST_FAILED` | `worked` | Suggest commands whose last run failed: `worked` if they succeeded before, `1` always, `0` never |
 | `PROMPTUS_AUTOCD` | `1` | `0` leaves bash's `autocd` setting alone |
 | `PROMPTUS_BASH_COMPLETION` | `1` | `0` skips loading bash-completion (set it before `init`) |
 | `PROMPTUS_HL_COMMAND` | `32` | Colors, as SGR parameters (`1;32` is bold green) |
