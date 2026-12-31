@@ -100,7 +100,6 @@ func TestSuggestFailed(t *testing.T) {
 			status int
 			want   string
 		}{
-			{0, "cmd x"},
 			{-1, "cmd x"}, // unknown
 			{1, ""},
 			{2, ""},
@@ -110,6 +109,8 @@ func TestSuggestFailed(t *testing.T) {
 			{143, "cmd x"},
 			{255, ""},
 			{0, "cmd x"}, // succeeded since
+			{1, "cmd x"}, // failed, but worked before
+			{1, "cmd x"},
 		} {
 			h.add(Entry{Cmd: "cmd x", Cwd: "/r", Status: tt.status})
 			if got, _ := h.Suggest("cmd", "/r"); got != tt.want {

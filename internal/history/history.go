@@ -19,6 +19,7 @@ type Entry struct {
 	Time   int64
 	Status int
 	Prev   string // the command run before (not stored: the previous entry)
+	worked bool   // some run of it succeeded (not stored: from the earlier entries)
 	info   int64  // offset of the info line in the file, plus one; 0 without a status there
 }
 
@@ -27,6 +28,10 @@ type Entry struct {
 func (e *Entry) failed() bool {
 	return e.Status > 0 && (e.Status <= 128 || e.Status > 128+64)
 }
+
+// broken reports a command that failed and never succeeded, such as a typo.
+// One that worked before can fail for reasons outside of it.
+func (e *Entry) broken() bool { return e.failed() && !e.worked }
 
 type History struct {
 	Lock string // lock file shared by the sessions
@@ -81,7 +86,9 @@ func (h *History) add(e Entry) {
 		e.Prev = h.lastAdded
 	}
 	h.lastAdded = e.Cmd
+	e.worked = e.Status == 0
 	if i, ok := h.index[e.Cmd]; ok {
+		e.worked = e.worked || h.entries[i].worked
 		h.entries[i].Cmd = "" // tombstone
 	} else if h.sorted != nil {
 		j := sort.SearchStrings(h.sorted, e.Cmd)
@@ -142,8 +149,9 @@ func (h *History) Prepare() {
 
 // Suggest returns the best history entry starting with prefix, newest
 // first within each rank: run in cwd after the session's previous command,
-// run in cwd, run after the previous command, any. Commands whose last
-// run failed or that refer to paths that no longer exist are skipped.
+// run in cwd, run after the previous command, any. Commands that
+// failed and never succeeded, or that refer to paths that no longer exist,
+// are skipped.
 func (h *History) Suggest(prefix, cwd string) (string, bool) {
 	if prefix == "" {
 		return "", false
@@ -166,7 +174,7 @@ func (h *History) suggest(prefix, cwd string) string {
 	after := func(e *Entry) bool { return prev != "" && e.Prev == prev }
 	// cheap checks first; paths are checked for entries that would win
 	matches := func(e *Entry) bool {
-		return e.Cmd != "" && len(e.Cmd) > len(prefix) && strings.HasPrefix(e.Cmd, prefix) && !e.failed()
+		return e.Cmd != "" && len(e.Cmd) > len(prefix) && strings.HasPrefix(e.Cmd, prefix) && !e.broken()
 	}
 	lo := sort.SearchStrings(h.sorted, prefix)
 	if lo < len(h.sorted) && h.sorted[lo] == prefix {
@@ -190,7 +198,7 @@ func (h *History) suggest(prefix, cwd string) string {
 			if after(e) {
 				r++
 			}
-			if r <= bestRank || e.failed() || !pathsExist(e.Cmd, cwd) {
+			if r <= bestRank || e.broken() || !pathsExist(e.Cmd, cwd) {
 				continue
 			}
 			if best, bestRank = e.Cmd, r; r == 3 {
